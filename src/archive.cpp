@@ -7,6 +7,9 @@
 #include <7zip/Archive/IArchive.h>
 #include <7zip/IPassword.h>
 #include <mutex>
+#include <map>
+#include <fstream>
+#include <ranges>
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -187,10 +190,13 @@ public:
     HRESULT STDMETHODCALLTYPE SetTotal(const UInt64*,const UInt64*) noexcept override{return p_.cancel?E_ABORT:S_OK;}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64*,const UInt64*) noexcept override{return p_.cancel?E_ABORT:S_OK;}
 };
+constexpr GUID sevenZipId={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
+constexpr GUID zipId={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x01,0,0}};
 struct Session {
     Library lib;
     ComPtr<IInStream> stream;
     ComPtr<IInArchive> arc;
+    GUID format{};
     Session(const fs::path& path,Progress& progress,PasswordContext& password){
         stream.Attach(new In(path)); UInt32 count{}; check(lib.count(&count),"Enumerate formats");
         ComPtr<IArchiveOpenCallback> cb;cb.Attach(new OpenCallback(progress,password));
@@ -204,7 +210,7 @@ struct Session {
             ComPtr<IInArchive> candidate;
             if(lib.create(&cls,&IID_IInArchive,reinterpret_cast<void**>(candidate.GetAddressOf()))!=S_OK || !candidate)continue;
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
-            if(candidate->Open(stream.Get(),nullptr,cb.Get())==S_OK){arc=std::move(candidate);return;}
+            if(candidate->Open(stream.Get(),nullptr,cb.Get())==S_OK){format=cls;arc=std::move(candidate);return;}
             candidate->Close();
             if(password.requested)throw std::runtime_error(password.value?"Cannot open encrypted archive; check password or archive integrity":"Password required or cancelled");
         }
@@ -321,7 +327,68 @@ public:
         catch(...){active_.reset();error=true;return E_FAIL;}
     }
 };
-struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;};
+constexpr UInt32 newItem=(std::numeric_limits<UInt32>::max)();
+struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;UInt32 old=newItem;};
+struct NameLess {
+    bool operator()(const std::wstring& a,const std::wstring& b)const{
+        return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
+    }
+};
+std::wstring normalized_name(std::wstring name){
+    std::ranges::replace(name,L'/',L'\\');
+    while(!name.empty()&&name.back()==L'\\')name.pop_back();
+    return name;
+}
+std::vector<Input> collect_inputs(const fs::path& dest,std::span<const fs::path> paths,Progress& progress,const fs::path& prefix={}){
+    std::vector<Input> files;
+    std::set<std::wstring,NameLess> names;
+    auto add=[&](const fs::path& p,const fs::path& relative){
+        if(progress.cancel)throw std::runtime_error("Cancelled");
+        auto name=safe_relative(relative.wstring()).wstring();
+        auto attr=attributes(p);
+        if(attr==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Input no longer exists");
+        if(CompareStringOrdinal(fs::absolute(p).lexically_normal().c_str(),-1,dest.c_str(),-1,TRUE)==CSTR_EQUAL)
+            throw std::runtime_error("Cannot include the output archive in itself");
+        if(!names.insert(name).second)throw std::runtime_error("Duplicate archive path");
+        if(files.size()==newItem)throw std::runtime_error("7-Zip item index capacity exceeded");
+        bool dir=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
+        files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir});
+        return dir;
+    };
+    for(const auto& selected:paths){
+        auto p=fs::absolute(selected).lexically_normal();
+        auto root=p.filename();
+        if(root.empty())root=p.parent_path().filename();
+        if(root.empty())throw std::runtime_error("Select a named folder rather than a volume root");
+        root=prefix/root;
+        if(add(p,root)){
+            for(const auto& item:fs::recursive_directory_iterator(p))
+                add(item.path(),root/item.path().lexically_relative(p));
+        }
+    }
+    return files;
+}
+void verify_editable(Session& s,const fs::path& path,const PasswordContext& password){
+    if(s.format!=sevenZipId && s.format!=zipId)
+        throw std::runtime_error("Editing this archive format is not implemented");
+    if(password.requested)throw std::runtime_error("Encrypted archive updates are not implemented");
+    // Rewriting an embedded archive or an archive with appended data would discard its host.
+    std::array<unsigned char,6> magic{};
+    std::ifstream in(path,std::ios::binary);
+    in.read(reinterpret_cast<char*>(magic.data()),static_cast<std::streamsize>(magic.size()));
+    constexpr std::array<unsigned char,6> sig7{0x37,0x7a,0xbc,0xaf,0x27,0x1c};
+    const bool plain=s.format==sevenZipId?magic==sig7:
+        magic[0]==0x50 && magic[1]==0x4b &&
+        ((magic[2]==3&&magic[3]==4)||(magic[2]==5&&magic[3]==6));
+    if(!plain)throw std::runtime_error("Editing embedded or split archives is not implemented");
+    Variant size;
+    check(s.arc->GetArchiveProperty(kpidPhySize,&size.v),"Read physical archive size");
+    const auto actual=fs::file_size(path);
+    if((size.v.vt!=VT_UI8 && size.v.vt!=VT_UI4) ||
+       (size.v.vt==VT_UI8 && size.v.uhVal.QuadPart!=actual) ||
+       (size.v.vt==VT_UI4 && size.v.ulVal!=actual))
+        throw std::runtime_error("Editing archives with external or trailing data is not implemented");
+}
 class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback,ICryptoGetTextPassword2>{
     std::span<const Input> files_;Progress& p_;const CreateOptions& options_;
 public:
@@ -349,10 +416,12 @@ public:
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64* n) noexcept override{return progress_done(p_,n);}
     HRESULT STDMETHODCALLTYPE GetUpdateItemInfo(UInt32 i,Int32* data,Int32* props,UInt32* old) noexcept override{
         if(i>=files_.size())return E_INVALIDARG;
-        if(data)*data=1;if(props)*props=1;if(old)*old=static_cast<UInt32>(-1);return p_.cancel?E_ABORT:S_OK;
+        const auto source=item(i).old;
+        if(data)*data=source==newItem;if(props)*props=source==newItem;if(old)*old=source;return p_.cancel?E_ABORT:S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProperty(UInt32 i,PROPID id,PROPVARIANT* value) noexcept override{
         if(i>=files_.size())return E_INVALIDARG;PropVariantInit(value);const auto& f=item(i);
+        if(f.old!=newItem)return S_OK;
         switch(id){
         case kpidPath:value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
         case kpidIsDir:value->vt=VT_BOOL;value->boolVal=f.directory?VARIANT_TRUE:VARIANT_FALSE;break;
@@ -362,6 +431,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetStream(UInt32 i,ISequentialInStream** out) noexcept override{
         *out=nullptr;if(p_.cancel)return E_ABORT;if(i>=files_.size())return E_INVALIDARG;
+        if(item(i).old!=newItem)return E_UNEXPECTED;
         if(item(i).directory)return S_OK;
         try{*out=new In(item(i).disk);return S_OK;}catch(...){return E_FAIL;}
     }
@@ -403,44 +473,11 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
         if(conflict==Conflict::skip)return;
         if(conflict==Conflict::fail)throw std::runtime_error("Archive already exists");
     }
-    std::vector<Input> files;
-    struct Less {
-        bool operator()(const std::wstring& a,const std::wstring& b)const{
-            return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
-        }
-    };
-    std::set<std::wstring,Less> names;
-    auto add=[&](const fs::path& p,const fs::path& relative){
-        if(progress.cancel)throw std::runtime_error("Cancelled");
-        auto name=safe_relative(relative.wstring()).wstring();
-        auto attr=attributes(p);
-        if(attr==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Input no longer exists");
-        if(CompareStringOrdinal(fs::absolute(p).lexically_normal().c_str(),-1,dest.c_str(),-1,TRUE)==CSTR_EQUAL)
-            throw std::runtime_error("Cannot include the output archive in itself");
-        if(!names.insert(name).second)throw std::runtime_error("Duplicate archive path");
-        if(files.size()==(std::numeric_limits<UInt32>::max)())throw std::runtime_error("7-Zip item index capacity exceeded");
-        bool dir=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
-        files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir});
-        return dir;
-    };
-    for(const auto& selected:paths){
-        auto p=fs::absolute(selected).lexically_normal();
-        auto root=p.filename();
-        if(root.empty())root=p.parent_path().filename();
-        if(root.empty())throw std::runtime_error("Select a named folder rather than a volume root");
-        if(add(p,root)){
-            for(const auto& item:fs::recursive_directory_iterator(p)){
-                auto relative=root/item.path().lexically_relative(p);
-                add(item.path(),relative);
-            }
-        }
-    }
+    auto files=collect_inputs(dest,paths,progress);
     if(options.level>9)throw std::invalid_argument("7-Zip compression level must be 0–9");
     if(options.encrypt_headers && (options.format!=Format::seven_zip || !options.password))
         throw std::invalid_argument("Header encryption requires a 7z password");
-    constexpr GUID sevenZip={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
-    constexpr GUID zip={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x01,0,0}};
-    const auto& cls=options.format==Format::zip?zip:sevenZip;
+    const auto& cls=options.format==Format::zip?zipId:sevenZipId;
     Library lib;ComPtr<IOutArchive> arc;
     check(lib.create(&cls,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create archive writer");
     ComPtr<ISetProperties> props;
@@ -466,4 +503,79 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     if(progress.cancel)throw std::runtime_error("Cancelled");
     out.commit(conflict);
 }
+void edit(const fs::path& path,std::span<const fs::path> additions,Progress& progress,const EditOptions& options){
+    if(additions.empty() && options.remove.empty())return;
+    const auto dest=fs::absolute(path).lexically_normal();
+    if(attributes(dest)==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Archive no longer exists");
+    auto incoming=collect_inputs(dest,additions,progress,options.directory.empty()?fs::path{}:safe_relative(options.directory));
+    const auto originalSize=fs::file_size(dest);
+    const auto originalTime=fs::last_write_time(dest);
+    StagedFile out(dest);
+    {
+        const PasswordPrompt noPrompt{};
+        PasswordContext password(noPrompt,progress);
+        Session session(dest,progress,password);
+        verify_editable(session,dest,password);
+        UInt32 count{};check(session.arc->GetNumberOfItems(&count),"Count archive items");
+        std::set<UInt32> removed;
+        if(!options.remove.empty())removed.insert(options.remove.begin(),options.remove.end());
+        if(!removed.empty() && *removed.rbegin()>=count)throw std::runtime_error("Selected item no longer exists");
+        std::vector<Input> retained;
+        std::map<std::wstring,std::vector<size_t>> existing;
+        for(UInt32 i=0;i<count;++i){
+            if(progress.cancel)throw std::runtime_error("Cancelled");
+            auto e=entry(*session.arc.Get(),i);
+            if(e.encrypted)throw std::runtime_error("Encrypted archive updates are not implemented");
+            if(removed.contains(i))continue;
+            auto name=normalized_name(e.path);
+            existing[name].push_back(retained.size());
+            retained.push_back({{},std::move(name),e.size,e.directory,i});
+        }
+        std::set<size_t> replaced;
+        std::vector<Input> accepted;
+        for(auto& file:incoming){
+            if(progress.cancel)throw std::runtime_error("Cancelled");
+            // No new file may shadow a parent directory or a subtree.
+            auto ancestor=fs::path(file.name).parent_path();
+            for(;!ancestor.empty();ancestor=ancestor.parent_path()){
+                if(auto found=existing.find(ancestor.wstring());found!=existing.end())
+                    for(auto index:found->second)if(!retained[index].directory)
+                        throw std::runtime_error("Archive path conflicts with an existing file");
+            }
+            if(auto found=existing.find(file.name);found!=existing.end()){
+                bool allDirectories=std::ranges::all_of(found->second,[&](size_t i){return retained[i].directory;});
+                if(file.directory && allDirectories)continue;
+                if(std::ranges::any_of(found->second,[&](size_t i){return retained[i].directory!=file.directory;}))
+                    throw std::runtime_error("File and folder names conflict in archive");
+                if(options.conflict==Conflict::skip)continue;
+                if(options.conflict!=Conflict::replace)
+                    throw std::runtime_error("Archive entry already exists; choose replace or skip");
+                replaced.insert(found->second.begin(),found->second.end());
+            }
+            if(!file.directory){
+                const auto prefix=file.name+L"\\";
+                auto child=existing.lower_bound(prefix);
+                if(child!=existing.end() && child->first.starts_with(prefix))
+                    throw std::runtime_error("Archive file conflicts with a directory subtree");
+            }
+            accepted.push_back(std::move(file));
+        }
+        if(removed.empty() && accepted.empty())return;
+        std::vector<Input> items;
+        for(size_t i=0;i<retained.size();++i)if(!replaced.contains(i))items.push_back(std::move(retained[i]));
+        if(accepted.size()>newItem-items.size())throw std::runtime_error("7-Zip item index capacity exceeded");
+        items.append_range(accepted | std::views::as_rvalue);
+        ComPtr<IOutArchive> writer;
+        check(session.arc->QueryInterface(IID_IOutArchive,reinterpret_cast<void**>(writer.GetAddressOf())),"Get archive update interface");
+        const CreateOptions defaults{};
+        ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(items,progress,defaults));
+        check(writer->UpdateItems(out.stream.Get(),static_cast<UInt32>(items.size()),cb.Get()),"Update archive");
+        // The source stream and writer are released before replacing the original.
+    }
+    if(progress.cancel)throw std::runtime_error("Cancelled");
+    if(fs::file_size(dest)!=originalSize || fs::last_write_time(dest)!=originalTime)
+        throw std::runtime_error("Archive changed during update; reopen it before continuing");
+    out.commit(Conflict::replace);
+}
+
 }

@@ -1,4 +1,5 @@
 #include "archive.hpp"
+#include "browser.hpp"
 #include <Windows.h>
 #include <fstream>
 #include <print>
@@ -19,6 +20,22 @@ int main(int argc,char** argv){
         for(const auto* p:{L"..\\escape",L"C:\\escape",L"\\root",L"a//b",L"a:stream",L"aux.txt",L"dir\\COM1",L"trailing.",L"dot\\..",L"NUL .txt",L"COM\u00b9.txt"}){
             bool rejected=false;try{(void)safe_relative(p);}catch(...){rejected=true;}require(rejected);
         }
+        const std::array model{
+            Entry{L"src/a.txt",8,false,4,false},
+            Entry{L"src/sub/b.txt",20,false,9,true},
+            Entry{L"src/empty/",0,true},
+            Entry{L"README.txt",10,false,5,false},
+            Entry{L"other/a.txt",3,false,2,false}
+        };
+        auto rootRows=browse(model);
+        require(rootRows.size()==3 && rootRows[0].name==L"other" && rootRows[1].name==L"src" && rootRows[1].directory);
+        auto selected=selected_indices(model,std::span<const BrowserRow>{rootRows}.subspan(1,1));
+        require(selected==std::vector<uint32_t>{0,1,2});
+        auto children=browse(model,BrowserOptions{.directory=L"src"});
+        require(children.size()==3 && children[0].name==L"empty" && children[1].name==L"sub");
+        auto found=browse(model,BrowserOptions{.query=L"A.TXT",.sort_column=1,.descending=true});
+        require(found.size()==2 && found[0].index==0 && found[1].index==4);
+        require(parent_directory(L"src\\sub")==L"src");
         if(argc>1 && std::string_view(argv[1])=="roundtrip"){
             auto root=fs::temp_directory_path()/(L"chaoszip-test-"+std::to_wstring(GetCurrentProcessId()));
             require(fs::create_directory(root));
@@ -67,6 +84,62 @@ int main(int argc,char** argv){
             require(zipped.size()==1 && zipped.front().encrypted);
             test(zip,p,read);
             bool wrong=false;try{test(zip,p,ReadOptions{.password=[]{return std::optional{std::wstring(L"wrong")};}});}catch(...){wrong=true;}require(wrong);
+            // Editing is staged: retain old data, add new files, replace conflicts, remove selected entries.
+            auto added=root/L"added.txt";
+            {std::ofstream content(added,std::ios::binary);content<<"added";}
+            auto read_bytes=[](const fs::path& path){
+                std::ifstream f(path,std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(f),{});
+            };
+            for(auto format:{Format::seven_zip,Format::zip}){
+                {std::ofstream content(input,std::ios::binary|std::ios::trunc);content<<"hello chaos";}
+                auto editable=root/(format==Format::zip?L"edit.zip":L"edit.7z");
+                create(editable,std::array{input},p,Conflict::fail,CreateOptions{.format=format});
+                edit(editable,std::array{added},p,EditOptions{.directory=L"nested"});
+                auto contents=list(editable,p);
+                require(contents.size()==2);
+                auto original=std::ranges::find_if(contents,[](const Entry& e){return e.path==L"hello.txt";});
+                require(original!=contents.end());
+                auto verify=root/(format==Format::zip?L"zip-edit-out":L"7z-edit-out");
+                extract(editable,verify,p);
+                require(read_bytes(verify/L"nested"/L"added.txt")=="added");
+                require(read_bytes(verify/L"hello.txt")=="hello chaos");
+                const auto before=read_bytes(editable);
+                bool refused=false;
+                try{edit(editable,std::array{input},p);}catch(...){refused=true;}
+                require(refused && read_bytes(editable)==before);
+                const std::array invalid{uint32_t{999}};
+                refused=false;try{edit(editable,{},p,EditOptions{.remove=invalid});}catch(...){refused=true;}
+                require(refused && read_bytes(editable)==before);
+                p.cancel=true;
+                refused=false;try{edit(editable,std::array{added},p);}catch(...){refused=true;}
+                p.cancel=false;
+                require(refused && read_bytes(editable)==before);
+                {std::ofstream content(input,std::ios::binary|std::ios::trunc);content<<"changed";}
+                edit(editable,std::array{input},p,EditOptions{.conflict=Conflict::skip});
+                contents=list(editable,p);
+                original=std::ranges::find_if(contents,[](const Entry& e){return e.path==L"hello.txt";});
+                require(original!=contents.end());
+                const auto previousSize=original->size;
+                edit(editable,std::array{input},p,EditOptions{.conflict=Conflict::replace});
+                contents=list(editable,p);
+                original=std::ranges::find_if(contents,[](const Entry& e){return e.path==L"hello.txt";});
+                require(original!=contents.end() && original->size==7);
+                require(previousSize==11);
+                extract(editable,verify,p,Conflict::replace);
+                require(read_bytes(verify/L"hello.txt")=="changed");
+                const std::array remove{static_cast<uint32_t>(original-contents.begin())};
+                edit(editable,{},p,EditOptions{.remove=remove});
+                auto remaining=list(editable,p);
+                require(remaining.size()==1 && remaining.front().path.ends_with(L"added.txt"));
+                test(editable,p);
+                const std::array last{uint32_t{0}};
+                edit(editable,{},p,EditOptions{.remove=last});
+                require(list(editable,p).empty());
+            }
+            bool refusedEdit=false;
+            try{edit(zip,std::array{added},p);}catch(...){refusedEdit=true;}
+            require(refusedEdit);test(zip,p,read);
         }
         return 0;
     }catch(const std::exception& e){std::println(stderr,"{}",e.what());return 1;}

@@ -7,11 +7,16 @@ release or merge gate.
 1. Archive operations: format handling, creation and extraction options,
    encryption/passwords, selected operations, updates, multi-volume handling,
    metadata and safe file semantics. This batch is underway: 7z/ZIP creation,
-   password callbacks, compression levels, selected extraction and tests.
-2. Native experience: directory navigation, tabs, search, sorting, selection,
+   password callbacks, compression levels, selected extraction, staged unencrypted
+   7z/ZIP updates and tests. Multi-volume and encrypted editing remain open.
+2. Native experience: directory navigation, recursive search, sorting and selection
+   are implemented in the current batch; remaining work includes tabs,
    Fluent visuals, keyboard access, accessibility, DPI and background tasks.
 3. Windows integration and distribution: associations, Explorer integration,
    native x64/ARM64 validation, portable packaging, licensing and release checks.
+
+Combine the related engine, UI, tests and documentation into a coherent feature
+commit rather than committing each small edit independently.
 
 Use direct main commits with Conventional Commits. No PR or new branch is
 required; CI does not upload/download Actions artifacts. C++26 and direct

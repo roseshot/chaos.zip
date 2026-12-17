@@ -1,7 +1,7 @@
 # chaos.zip
 
 A native Windows 11 archive manager using the official 7-Zip engine directly.
-Initial implementation: open and browse archives, create 7z and ZIP archives from selected
+Open, browse, and update supported archives; create 7z and ZIP archives from selected
 files or folders, choose compression level and encryption, extract selected entries or all into a user-selected directory, test integrity, and cancel background
 operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime.
 
@@ -46,11 +46,18 @@ retain their `chaos.zip` branding.
 
 This is an initial implementation, not a production-hardened archiver. It
 supports password prompts, 7z header encryption, ZIP AES-256 creation and compression levels.
-It does not yet support multi-volume archives, in-place archive updates, advanced codec settings,
-archive hierarchy navigation, shell registration, or file metadata restoration.
+It does not yet support multi-volume archives, encrypted archive updates, advanced codec settings,
+shell registration, or file metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
+archives can be updated through staged add, replace, skip and remove operations.
+Embedded or trailing-data archives are not rewritten. The original is retained until
+an update succeeds. Existing entries are copied by the engine, not unpacked to disk.
 Passwords are not written to disk; they exist in process memory while in use.
-Selected extraction uses entry indices from the currently opened archive; reopen it if the file changes externally.
-The UI uses a flat virtual list and native controls; full Fluent styling,
+Selected extraction and removal preserve engine indices across filtering and sorting.
+The UI checks archive size and last-write time before using the opened view; reopen
+if it changes externally. These checks are not a filesystem transaction.
+Selection is scoped to the displayed page; selecting a directory includes its descendants.
+The UI uses a hierarchical virtual list, native controls, recursive folder search,
+column sorting, and keyboard folder navigation; full Fluent styling,
 high-contrast fidelity and visible client-area Mica require further work.
 
 No arbitrary archive item-count or format detection scan limit is imposed.
