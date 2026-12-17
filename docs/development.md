@@ -8,7 +8,7 @@ release or merge gate.
    encryption/passwords, selected operations, updates, multi-volume handling,
    metadata and safe file semantics. This batch is underway: 7z/ZIP creation,
    password callbacks, compression levels, selected extraction, staged unencrypted
-   7z/ZIP updates and tests. Multi-volume and encrypted editing remain open.
+   7z/ZIP updates, dynamic upstream format discovery/creation and tests. Multi-volume and encrypted editing remain open.
 2. Native experience: directory navigation, recursive search, sorting and selection
    are implemented in the current batch; remaining work includes tabs,
    Fluent visuals, keyboard access, accessibility, DPI and background tasks.

@@ -42,7 +42,30 @@ int main(int argc,char** argv){
             struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
             auto input=root/L"hello.txt",arc=root/L"sample.7z",out=root/L"output";
             {std::ofstream f(input,std::ios::binary);f<<"hello chaos";}
-            Progress p;create(arc,std::array{input},p);
+            Progress p;
+            const auto available=formats();
+            require(!available.empty());
+            require(std::ranges::any_of(available,[](const FormatInfo& f){return f.name==L"7z" && f.readable && f.writable;}));
+            require(std::ranges::any_of(available,[](const FormatInfo& f){return f.readable && !f.writable;}));
+            for(const auto& format:available){
+                if(!format.writable)continue;
+                std::println("Testing writable format: {}",fs::path(format.name).string());
+                auto file=root/(format.name+(format.extensions.empty()?L"":L"."+format.extensions.front()));
+                auto dest=root/(format.name+L"-decoded");
+                create(file,std::array{input},p,Conflict::fail,CreateOptions{.format=format.name});
+                auto decoded=inspect(file,p,ReadOptions{.format=format.name});
+                require(decoded.format==format.name && !decoded.entries.empty());
+                test(file,p,ReadOptions{.format=format.name});
+                extract(file,dest,p,Conflict::fail,ReadOptions{.format=format.name});
+                bool matching=false;
+                for(const auto& item:fs::recursive_directory_iterator(dest)){
+                    if(!item.is_regular_file())continue;
+                    std::ifstream data(item.path(),std::ios::binary);
+                    if(std::string(std::istreambuf_iterator<char>(data),{})=="hello chaos")matching=true;
+                }
+                require(matching);
+            }
+            create(arc,std::array{input},p);
             auto entries=list(arc,p);require(entries.size()==1 && entries[0].path==L"hello.txt" && entries[0].size==11);
             test(arc,p);extract(arc,out,p);std::ifstream f(out/L"hello.txt",std::ios::binary);
             std::string result((std::istreambuf_iterator<char>(f)),{});require(result=="hello chaos");
@@ -79,7 +102,7 @@ int main(int argc,char** argv){
             extract(encrypted,decrypted,p,Conflict::fail,read);
             require(fs::exists(decrypted/L"hello.txt"));
             auto zip=root/L"encrypted.zip";
-            create(zip,std::array{input},p,Conflict::fail,CreateOptions{.format=Format::zip,.level=7,.password=password});
+            create(zip,std::array{input},p,Conflict::fail,CreateOptions{.format=L"zip",.level=7,.password=password});
             auto zipped=list(zip,p);
             require(zipped.size()==1 && zipped.front().encrypted);
             test(zip,p,read);
@@ -91,16 +114,16 @@ int main(int argc,char** argv){
                 std::ifstream f(path,std::ios::binary);
                 return std::string(std::istreambuf_iterator<char>(f),{});
             };
-            for(auto format:{Format::seven_zip,Format::zip}){
+            for(auto format:{L"7z",L"zip"}){
                 {std::ofstream content(input,std::ios::binary|std::ios::trunc);content<<"hello chaos";}
-                auto editable=root/(format==Format::zip?L"edit.zip":L"edit.7z");
+                auto editable=root/(std::wstring_view(format)==L"zip"?L"edit.zip":L"edit.7z");
                 create(editable,std::array{input},p,Conflict::fail,CreateOptions{.format=format});
                 edit(editable,std::array{added},p,EditOptions{.directory=L"nested"});
                 auto contents=list(editable,p);
                 require(contents.size()==2);
                 auto original=std::ranges::find_if(contents,[](const Entry& e){return e.path==L"hello.txt";});
                 require(original!=contents.end());
-                auto verify=root/(format==Format::zip?L"zip-edit-out":L"7z-edit-out");
+                auto verify=root/(std::wstring_view(format)==L"zip"?L"zip-edit-out":L"7z-edit-out");
                 extract(editable,verify,p);
                 require(read_bytes(verify/L"nested"/L"added.txt")=="added");
                 require(read_bytes(verify/L"hello.txt")=="hello chaos");

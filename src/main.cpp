@@ -45,6 +45,7 @@ struct State {
     std::wstring directory,query;
     int sortColumn=0;bool descending=false,resetting=false,pendingReady=false;
     Revision currentRevision{},pendingRevision{};
+    std::wstring currentFormat,pendingFormat;
     std::wstring message=L"Open an archive or create a new one.";
     std::wstring error;
     Progress progress;
@@ -162,49 +163,84 @@ PasswordPrompt prompt_for(HWND owner){
         return value;
     };
 }
+struct CreateDialog {
+    std::vector<FormatInfo> formats;
+    CreateOptions options;
+    std::wstring extension;
+};
+const FormatInfo* selected_format(HWND dlg,const CreateDialog& state){
+    auto index=SendDlgItemMessageW(dlg,IDC_FORMAT,CB_GETCURSEL,0,0);
+    if(index<0||static_cast<size_t>(index)>=state.formats.size())return nullptr;
+    return &state.formats[static_cast<size_t>(index)];
+}
+void format_controls(HWND dlg,const CreateDialog& state){
+    const auto* format=selected_format(dlg,state);
+    if(!format)return;
+    EnableWindow(GetDlgItem(dlg,IDC_LEVEL),format->compression_level);
+    EnableWindow(GetDlgItem(dlg,IDC_PASSWORD),format->password);
+    EnableWindow(GetDlgItem(dlg,IDC_HEADERS),format->header_encryption);
+    if(!format->header_encryption)CheckDlgButton(dlg,IDC_HEADERS,BST_UNCHECKED);
+    if(!format->password)SetDlgItemTextW(dlg,IDC_PASSWORD,L"");
+    SendDlgItemMessageW(dlg,IDC_LEVEL,CB_SETCURSEL,0,0);
+}
 INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    auto* state=reinterpret_cast<CreateDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(msg==WM_INITDIALOG){
-        SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"7z"));
-        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"ZIP"));
-        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_SETCURSEL,0,0);
+        state=reinterpret_cast<CreateDialog*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        size_t preferred=0;
+        for(size_t i=0;i<state->formats.size();++i){
+            const auto& format=state->formats[i];
+            if(format.name==L"7z")preferred=i;
+            auto label=format.name;
+            if(!format.extensions.empty())label+=L" (*."+format.extensions.front()+L")";
+            SendDlgItemMessageW(dlg,IDC_FORMAT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_SETCURSEL,preferred,0);
+        SendDlgItemMessageW(dlg,IDC_LEVEL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Engine default"));
         for(unsigned i=0;i<=9;++i){
             auto label=std::to_wstring(i);SendDlgItemMessageW(dlg,IDC_LEVEL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
         }
-        SendDlgItemMessageW(dlg,IDC_LEVEL,CB_SETCURSEL,5,0);return TRUE;
+        format_controls(dlg,*state);return TRUE;
     }
-    if(msg==WM_COMMAND){
-        if(LOWORD(wp)==IDC_FORMAT && HIWORD(wp)==CBN_SELCHANGE){
-            bool seven=SendDlgItemMessageW(dlg,IDC_FORMAT,CB_GETCURSEL,0,0)==0;
-            EnableWindow(GetDlgItem(dlg,IDC_HEADERS),seven);if(!seven)CheckDlgButton(dlg,IDC_HEADERS,BST_UNCHECKED);return TRUE;
-        }
+    if(msg==WM_COMMAND && state){
+        if(LOWORD(wp)==IDC_FORMAT && HIWORD(wp)==CBN_SELCHANGE){format_controls(dlg,*state);return TRUE;}
         if(LOWORD(wp)==IDOK){
-            auto* opts=reinterpret_cast<CreateOptions*>(GetWindowLongPtrW(dlg,DWLP_USER));
             try{
-                opts->format=SendDlgItemMessageW(dlg,IDC_FORMAT,CB_GETCURSEL,0,0)==0?Format::seven_zip:Format::zip;
-                opts->level=static_cast<unsigned>(SendDlgItemMessageW(dlg,IDC_LEVEL,CB_GETCURSEL,0,0));
-                auto password=read_edit(dlg,IDC_PASSWORD);
-                opts->encrypt_headers=IsDlgButtonChecked(dlg,IDC_HEADERS)==BST_CHECKED;
-                if(opts->encrypt_headers && password.empty()){
+                const auto* format=selected_format(dlg,*state);if(!format)return TRUE;
+                auto& opts=state->options;
+                opts.format=format->name;
+                state->extension=format->extensions.empty()?std::wstring{}:format->extensions.front();
+                auto level=SendDlgItemMessageW(dlg,IDC_LEVEL,CB_GETCURSEL,0,0);
+                opts.level=format->compression_level && level>0?std::optional{static_cast<unsigned>(level-1)}:std::nullopt;
+                auto password=format->password?read_edit(dlg,IDC_PASSWORD):std::wstring{};
+                opts.encrypt_headers=format->header_encryption && IsDlgButtonChecked(dlg,IDC_HEADERS)==BST_CHECKED;
+                if(opts.encrypt_headers && password.empty()){
                     MessageBoxW(dlg,L"Enter a password to encrypt file names.",L"chaos.zip",MB_ICONINFORMATION);return TRUE;
                 }
-                if(!password.empty())opts->password=std::move(password);else opts->password.reset();
+                if(!password.empty())opts.password=std::move(password);else opts.password.reset();
             }catch(...){EndDialog(dlg,IDCANCEL);return TRUE;}
             SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDOK);return TRUE;
         }
         if(LOWORD(wp)==IDCANCEL){SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDCANCEL);return TRUE;}
     }return FALSE;
 }
-std::optional<CreateOptions> ask_create_options(HWND owner){
-    CreateOptions options;
-    if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_CREATE_OPTIONS),owner,create_dialog,reinterpret_cast<LPARAM>(&options))!=IDOK)return std::nullopt;
-    return options;
+std::optional<CreateDialog> ask_create_options(HWND owner){
+    CreateDialog state;
+    state.formats=chaoszip::formats();
+    std::erase_if(state.formats,[](const FormatInfo& format){return !format.writable;});
+    if(state.formats.empty())throw std::runtime_error("No writable formats in the loaded 7-Zip engine");
+    if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_CREATE_OPTIONS),owner,create_dialog,reinterpret_cast<LPARAM>(&state))!=IDOK)return std::nullopt;
+    return state;
 }
-fs::path save_file(HWND hwnd,Format format){
+fs::path save_file(HWND hwnd,const std::wstring& format,const std::wstring& extension){
     ComPtr<IFileSaveDialog> d;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return {};
-    const bool zip=format==Format::zip;
-    COMDLG_FILTERSPEC filter{zip?L"ZIP archive":L"7-Zip archive",zip?L"*.zip":L"*.7z"};
-    d->SetFileTypes(1,&filter);d->SetDefaultExtension(zip?L"zip":L"7z");d->SetFileName(zip?L"archive.zip":L"archive.7z");
+    const auto label=format+L" archive";
+    const auto pattern=extension.empty()?std::wstring(L"*.*"):L"*."+extension;
+    const auto filename=extension.empty()?std::wstring(L"archive"):L"archive."+extension;
+    COMDLG_FILTERSPEC filter{label.c_str(),pattern.c_str()};
+    d->SetFileTypes(1,&filter);
+    if(!extension.empty())d->SetDefaultExtension(extension.c_str());
+    d->SetFileName(filename.c_str());
     if(FAILED(d->Show(hwnd)))return {};
     ComPtr<IShellItem> item;if(FAILED(d->GetResult(item.GetAddressOf())))return {};
     PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};
@@ -261,9 +297,10 @@ void controls(State& s){
 }
 void load_pending(State& s,const fs::path& path,const ReadOptions& options={}){
     auto stamp=revision(path);
-    auto entries=chaoszip::list(path,s.progress,options);
+    auto listing=chaoszip::inspect(path,s.progress,options);
     check_revision(path,stamp);
-    s.pending=std::move(entries);s.pendingPath=path;s.pendingRevision=stamp;s.pendingReady=true;
+    s.pending=std::move(listing.entries);s.pendingFormat=std::move(listing.format);
+    s.pendingPath=path;s.pendingRevision=stamp;s.pendingReady=true;
 }
 using Job=std::move_only_function<void()>;
 void start(State& s,std::wstring text,Job job){
@@ -275,9 +312,40 @@ void start(State& s,std::wstring text,Job job){
     });
     SetTimer(s.hwnd,1,100,nullptr);
 }
-void open_archive(State& s,fs::path path){
-    start(s,L"Reading archive",[&s,path=std::move(path)]{
-        load_pending(s,path,ReadOptions{.password=prompt_for(s.hwnd)});
+struct OpenSelection {fs::path path;std::wstring format;};
+std::optional<OpenSelection> choose_archive(HWND hwnd){
+    auto available=chaoszip::formats();
+    std::erase_if(available,[](const FormatInfo& f){return !f.readable;});
+    std::vector<std::wstring> labels{L"All files (automatic detection)"},patterns{L"*.*"};
+    for(const auto& format:available){
+        labels.push_back(format.name);
+        std::wstring pattern;
+        for(const auto& ext:format.extensions){
+            if(!pattern.empty())pattern+=L';';
+            pattern+=L"*."+ext;
+        }
+        patterns.push_back(pattern.empty()?L"*.*":std::move(pattern));
+    }
+    std::vector<COMDLG_FILTERSPEC> filters;
+    for(size_t i=0;i<labels.size();++i)filters.push_back({labels[i].c_str(),patterns[i].c_str()});
+    ComPtr<IFileOpenDialog> dialog;
+    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(dialog.GetAddressOf()))))return std::nullopt;
+    FILEOPENDIALOGOPTIONS flags{};dialog->GetOptions(&flags);
+    dialog->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST);
+    dialog->SetFileTypes(static_cast<UINT>(filters.size()),filters.data());
+    dialog->SetFileTypeIndex(1);
+    if(FAILED(dialog->Show(hwnd)))return std::nullopt;
+    ComPtr<IShellItem> item;if(FAILED(dialog->GetResult(item.GetAddressOf())))return std::nullopt;
+    PWSTR raw=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&raw)))return std::nullopt;
+    struct Free {PWSTR p;~Free(){CoTaskMemFree(p);}} free{raw};
+    UINT index=1;dialog->GetFileTypeIndex(&index);
+    std::wstring format;
+    if(index>=2 && index-2<available.size())format=available[index-2].name;
+    return OpenSelection{fs::path(raw),std::move(format)};
+}
+void open_archive(State& s,fs::path path,std::wstring format={}){
+    start(s,L"Reading archive",[&s,path=std::move(path),format=std::move(format)]{
+        load_pending(s,path,ReadOptions{.password=prompt_for(s.hwnd),.format=format});
     });
 }
 void command(State& s,int id){
@@ -286,25 +354,25 @@ void command(State& s,int id){
     if(id==PreviousPage && s.pageStart>=pageSize){s.pageStart-=pageSize;show_page(s);return;}
     if(id==NextPage && s.pageStart+pageSize<s.rows.size()){s.pageStart+=pageSize;show_page(s);return;}
     if(id==Up){navigate(s,parent_directory(s.directory));return;}
-    if(id==Open){auto paths=select_files(s.hwnd,false);if(!paths.empty())open_archive(s,paths.front());}
+    if(id==Open){if(auto chosen=choose_archive(s.hwnd))open_archive(s,std::move(chosen->path),std::move(chosen->format));}
     if(id==Create){
         int choice=MessageBoxW(s.hwnd,L"Select folders? Choose No to select files.",L"Create archive",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(choice==IDCANCEL)return;
         auto files=select_files(s.hwnd,true,choice==IDYES);if(files.empty())return;
         auto options=ask_create_options(s.hwnd);if(!options)return;
-        auto dest=save_file(s.hwnd,options->format);if(dest.empty())return;
+        auto dest=save_file(s.hwnd,options->options.format,options->extension);if(dest.empty())return;
         auto conflict=Conflict::fail;
         if(fs::exists(dest)){
             if(MessageBoxW(s.hwnd,L"Replace the existing archive after creation succeeds?",L"Create archive",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
             conflict=Conflict::replace;
         }
-        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest),conflict,options=std::move(*options)]() mutable {
+        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest),conflict,options=std::move(options->options)]() mutable {
             struct Wipe {
                 std::optional<std::wstring>& value;
                 ~Wipe(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
             } wipe{options.password};
             chaoszip::create(dest,files,s.progress,conflict,options);
-            load_pending(s,dest,ReadOptions{.password=[&options]{return options.password;}});
+            load_pending(s,dest,ReadOptions{.password=[&options]{return options.password;},.format=options.format});
         });
     }
     if(id==Add && !s.current.empty()){
@@ -313,12 +381,12 @@ void command(State& s,int id){
         auto files=select_files(s.hwnd,true,choice==IDYES);if(files.empty())return;
         int replace=MessageBoxW(s.hwnd,L"Replace existing files with the same archive path? Choose No to skip conflicts.",L"Add to archive",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(replace==IDCANCEL)return;
-        auto source=s.current;auto stamp=s.currentRevision;auto directory=s.directory;
+        auto source=s.current;auto stamp=s.currentRevision;auto directory=s.directory;auto format=s.currentFormat;
         auto conflict=replace==IDYES?Conflict::replace:Conflict::skip;
-        start(s,L"Updating archive",[&s,source,stamp,directory=std::move(directory),files=std::move(files),conflict]{
+        start(s,L"Updating archive",[&s,source,stamp,directory=std::move(directory),files=std::move(files),conflict,format=std::move(format)]{
             check_revision(source,stamp);
-            chaoszip::edit(source,files,s.progress,EditOptions{.directory=directory,.conflict=conflict});
-            load_pending(s,source);
+            chaoszip::edit(source,files,s.progress,EditOptions{.directory=directory,.conflict=conflict,.format=format});
+            load_pending(s,source,ReadOptions{.format=format});
         });
     }
     if(id==Remove && !s.current.empty()){
@@ -326,11 +394,11 @@ void command(State& s,int id){
         if(indices.empty()){MessageBoxW(s.hwnd,L"Select entries to remove.",L"chaos.zip",MB_ICONINFORMATION);return;}
         auto question=std::format(L"Remove {} selected archive entries, including selected folders' contents?",indices.size());
         if(MessageBoxW(s.hwnd,question.c_str(),L"Remove from archive",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
-        auto source=s.current;auto stamp=s.currentRevision;
-        start(s,L"Updating archive",[&s,source,stamp,indices=std::move(indices)]{
+        auto source=s.current;auto stamp=s.currentRevision;auto format=s.currentFormat;
+        start(s,L"Updating archive",[&s,source,stamp,indices=std::move(indices),format=std::move(format)]{
             check_revision(source,stamp);
-            chaoszip::edit(source,{},s.progress,EditOptions{.remove=indices});
-            load_pending(s,source);
+            chaoszip::edit(source,{},s.progress,EditOptions{.remove=indices,.format=format});
+            load_pending(s,source,ReadOptions{.format=format});
         });
     }
     if(id==Extract && !s.current.empty()){
@@ -341,7 +409,7 @@ void command(State& s,int id){
             if(scope==IDNO)indices.clear();
         }
         auto dirs=select_files(s.hwnd,false,true);if(dirs.empty())return;
-        auto source=s.current;auto stamp=s.currentRevision;auto dest=dirs.front();
+        auto source=s.current;auto stamp=s.currentRevision;auto dest=dirs.front();auto format=s.currentFormat;
         const TASKDIALOG_BUTTON options[]={{201,L"Replace existing files"},{202,L"Skip existing files"},{203,L"Rename extracted files"}};
         TASKDIALOGCONFIG config{};config.cbSize=sizeof(config);config.hwndParent=s.hwnd;
         config.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;config.dwCommonButtons=TDCBF_CANCEL_BUTTON;
@@ -350,9 +418,9 @@ void command(State& s,int id){
         int choice=IDCANCEL;
         if(FAILED(TaskDialogIndirect(&config,&choice,nullptr,nullptr)) || choice==IDCANCEL)return;
         auto conflict=choice==201?Conflict::replace:choice==203?Conflict::rename:Conflict::skip;
-        start(s,L"Extracting",[&s,source,stamp,dest,conflict,indices=std::move(indices)]{check_revision(source,stamp);chaoszip::extract(source,dest,s.progress,conflict,ReadOptions{.password=prompt_for(s.hwnd),.indices=indices});});
+        start(s,L"Extracting",[&s,source,stamp,dest,conflict,indices=std::move(indices),format=std::move(format)]{check_revision(source,stamp);chaoszip::extract(source,dest,s.progress,conflict,ReadOptions{.password=prompt_for(s.hwnd),.indices=indices,.format=format});});
     }
-    if(id==Test && !s.current.empty()){auto path=s.current;auto stamp=s.currentRevision;start(s,L"Testing integrity",[&s,path,stamp]{check_revision(path,stamp);chaoszip::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});});}
+    if(id==Test && !s.current.empty()){auto path=s.current;auto stamp=s.currentRevision;auto format=s.currentFormat;start(s,L"Testing integrity",[&s,path,stamp,format=std::move(format)]{check_revision(path,stamp);chaoszip::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd),.format=format});});}
 }
 LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -459,7 +527,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(s->error.empty()){
                 if(s->pendingReady){
                     bool keep=s->message==L"Updating archive" && s->current==s->pendingPath;
-                    s->current=std::move(s->pendingPath);s->currentRevision=s->pendingRevision;s->entries=std::move(s->pending);
+                    s->current=std::move(s->pendingPath);s->currentRevision=s->pendingRevision;s->currentFormat=std::move(s->pendingFormat);s->entries=std::move(s->pending);
                     if(keep)rebuild(*s);else navigate(*s,{});
                 }else SetWindowTextW(s->status,L"Completed");
             }else{SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);}

@@ -1,7 +1,7 @@
 # chaos.zip
 
 A native Windows 11 archive manager using the official 7-Zip engine directly.
-Open, browse, and update supported archives; create 7z and ZIP archives from selected
+Open, browse, and update supported archives; create archives in formats exposed by the loaded 7-Zip engine from selected
 files or folders, choose compression level and encryption, extract selected entries or all into a user-selected directory, test integrity, and cancel background
 operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime.
 
@@ -46,7 +46,18 @@ retain their `chaos.zip` branding.
 
 This is an initial implementation, not a production-hardened archiver. It
 supports password prompts, 7z header encryption, ZIP AES-256 creation and compression levels.
-It does not yet support multi-volume archives, encrypted archive updates, advanced codec settings,
+Readable and writable format information is enumerated at runtime via GetNumberOfFormats,
+GetHandlerProperty2 and interface probing. Creation offers all engine-advertised writers,
+with handler defaults or a compression level when accepted. The engine enforces each
+format's input rules (for example single-stream formats require one regular file).
+Opening prioritizes matching extensions, then probes other handlers while honoring
+upstream extension-only flags. The open dialog also offers each readable format;
+subsequent operations retain the detected or explicitly chosen handler.
+Raw single-stream names fall back to the archive name. The volume callback supports
+engine-requested sibling volume files; it refuses traversal and reparse targets.
+Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
+options are not inferred from the presence of ISetProperties.
+It does not yet support creating or updating multi-volume archives, encrypted archive updates, advanced codec settings,
 shell registration, or file metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
