@@ -20,8 +20,8 @@ struct Transfer {
     std::exception_ptr error;
     shell::Paths files;
 };
-void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const fs::path& source, const ArchiveRevision& stamp,
-             const std::wstring& format) {
+void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const fs::path& source,
+             const ArchiveRevision& stamp, const std::wstring& format) {
     if (s.closing || s.task.progress().cancel)
         throw std::runtime_error("Cancelled");
     transfer.temp = temporary_directory();
