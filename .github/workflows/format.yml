@@ -77,7 +77,6 @@ jobs:
         shell: bash
         run: |
           # GITHUB_TOKEN pushes do not trigger other push workflows.
-          # Explicit dispatch validates the formatted commit and refreshes GUI
-          # screenshots even if an earlier screenshot run became stale.
+          # Explicit dispatch validates the formatted commit. Nightly capture
+          # runs independently on its daily schedule.
           gh workflow run windows.yml --ref main
-          gh workflow run screenshots.yml --ref main

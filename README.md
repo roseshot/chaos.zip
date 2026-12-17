@@ -208,13 +208,14 @@ No persistent backup or separate per-feature config is created by normal saves.
 
 ### GUI screenshots
 
-The independent [GUI screenshots workflow](.github/workflows/screenshots.yml)
+The [nightly build and GUI screenshots workflow](.github/workflows/screenshots.yml)
 builds and runs the actual ARM64 application on Windows 11 25H2. It captures a
 synthetic ZIP fixture in light and dark mode, plus the Appearance and Keyboard
 shortcuts dialogs and a two-tab view. It also runs native ARM64 regression tests
 and checks tab creation, switching and closing via the actual GUI. Images are committed to [screenshots/](screenshots/) on main;
-no Actions Artifacts are used. Run manually via Actions → GUI screenshots, or
-on source/UI changes. A stale run does not overwrite newer source screenshots.
+no Actions Artifacts are used. The workflow runs daily at 05:00 UTC (`0 5 * * *`),
+with optional manual dispatch. Source pushes and formatting do not trigger it.
+A stale run does not overwrite newer source screenshots or nightly output.
 Capture failures do not publish placeholder images. The runner must expose a
 usable desktop/window capture surface; screenshots are not a GUI test suite.
 
@@ -310,3 +311,13 @@ current row height and DPI while retaining native text/image fallback.
 ### Source layout
 
 See [Architecture](docs/architecture.md) for the source modules, target dependencies and regression test structure.
+
+### Latest nightly
+
+The daily workflow builds and tests x64 and ARM64 and captures the native GUI on Windows 11.
+It publishes exactly one portable ZIP at `night/chaos.zip-nightly.zip`, containing both
+architectures, notices and the corresponding official 7-Zip source. See [night/](night/)
+after the first successful publication. The same path is replaced on subsequent successful
+runs; dated folders, additional nightly packages, GitHub Releases and Actions Artifacts are
+not created. Git history still retains previously committed snapshots. Failed or stale runs
+leave the last successful snapshot intact.

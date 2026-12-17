@@ -1,29 +1,22 @@
-name: GUI screenshots
+name: Nightly build and GUI screenshots
 on:
+  schedule:
+    - cron: '0 5 * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'resources/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/screenshots.yml'
-      - 'scripts/**'
-      - 'tests/**'
-      - 'cmake/**'
 permissions:
   contents: write
 concurrency:
-  group: gui-screenshots-main
+  group: nightly-main
   cancel-in-progress: false
 jobs:
   capture:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-11-arm
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 1
       - name: Verify Windows desktop version
         shell: pwsh
@@ -59,16 +52,57 @@ jobs:
           $dll = Get-ChildItem $engine -Recurse -Filter 7z.dll | Select-Object -First 1
           if (-not $dll) { throw '7z.dll missing' }
           "SEVENZIP_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Get matching x64 engine and corresponding source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP '7z2606-x64.exe'
+          Invoke-WebRequest https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec') { throw 'x64 engine checksum mismatch' }
+          $extractor = Join-Path $env:RUNNER_TEMP '7zr.exe'
+          $engine = Join-Path $env:RUNNER_TEMP 'chaoszip-engine-x64'
+          & $extractor x $installer "-o$engine" -y
+          if ($LASTEXITCODE -ne 0) {
+            $fallback = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+            if (-not (Test-Path $fallback)) { throw 'x64 engine extraction failed' }
+            & $fallback x $installer "-o$engine" -y
+            if ($LASTEXITCODE -ne 0) { throw 'x64 engine extraction failed' }
+          }
+          $dll = Get-ChildItem $engine -Recurse -Filter 7z.dll | Select-Object -First 1
+          if (-not $dll) { throw 'x64 7z.dll missing' }
+          "SEVENZIP_DLL_X64=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $source = Join-Path $env:RUNNER_TEMP '7z2606-src.tar.xz'
+          Invoke-WebRequest https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz -OutFile $source
+          if ((Get-FileHash $source -Algorithm SHA256).Hash -ne 'a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4') { throw '7-Zip source checksum mismatch' }
+          $sourceDir = Join-Path $env:RUNNER_TEMP 'chaoszip-engine-source'
+          New-Item -ItemType Directory -Force $sourceDir | Out-Null
+          Push-Location $sourceDir
+          try {
+            cmake -E tar xf $source
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract 7-Zip source' }
+          } finally { Pop-Location }
+          if (-not (Test-Path (Join-Path $sourceDir 'CPP/7zip/Archive/IArchive.h'))) { throw '7-Zip source headers missing' }
+          "SEVENZIP_SOURCE_DIR=$sourceDir" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build native ARM64 application
         shell: pwsh
         run: |
-          cmake -S . -B build -A ARM64 "-DSEVENZIP_DLL=$env:SEVENZIP_DLL"
+          cmake -S . -B build -A ARM64 "-DSEVENZIP_DLL=$env:SEVENZIP_DLL" "-DSEVENZIP_SOURCE_DIR=$env:SEVENZIP_SOURCE_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run native ARM64 regression tests
         shell: pwsh
         run: ctest --test-dir build -C Release --verbose
+      - name: Build x64 portable application
+        shell: pwsh
+        run: |
+          cmake -S . -B build-x64 -A x64 "-DSEVENZIP_DLL=$env:SEVENZIP_DLL_X64" "-DSEVENZIP_SOURCE_DIR=$env:SEVENZIP_SOURCE_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-x64 --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run x64 regression tests under Windows emulation
+        shell: pwsh
+        run: ctest --test-dir build-x64 -C Release --verbose
       - name: Validate GUI script syntax
         shell: pwsh
         run: |
@@ -82,30 +116,7 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/capture-gui.ps1 -Executable build/Release/chaos.zip.exe -OutputDirectory "$env:RUNNER_TEMP/chaoszip-screenshots"
-      - name: Commit screenshots to main
+      - name: Package and publish the single nightly snapshot
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          # Never publish screenshots against a newer source revision.
-          $source = (git rev-parse HEAD).Trim()
-          git fetch origin main
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch main' }
-          $remote = (git rev-parse FETCH_HEAD).Trim()
-          if ($source -ne $remote) { Write-Host 'Source changed; newer run owns screenshots.'; exit 0 }
-          New-Item -ItemType Directory -Force screenshots | Out-Null
-          foreach ($name in @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png')) {
-            $image = Join-Path "$env:RUNNER_TEMP/chaoszip-screenshots" $name
-            if (-not (Test-Path $image -PathType Leaf)) { throw "Missing screenshot: $name" }
-            Copy-Item $image (Join-Path screenshots $name) -Force
-          }
-          git add -- screenshots/main-light.png screenshots/main-dark.png screenshots/appearance.png screenshots/hotkeys.png screenshots/tabs.png
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot stage screenshots' }
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { Write-Host 'Screenshots unchanged'; exit 0 }
-          if ($LASTEXITCODE -ne 1) { throw 'Cannot compare screenshots' }
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'docs: refresh native GUI screenshots'
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot commit screenshots' }
-          git push origin HEAD:main
-          if ($LASTEXITCODE -ne 0) { throw 'Screenshot push rejected; main may have advanced' }
+          ./scripts/publish-nightly.ps1 -Arm64Build build/Release -X64Build build-x64/Release -Screenshots "$env:RUNNER_TEMP/chaoszip-screenshots" -EngineSource "$env:RUNNER_TEMP/7z2606-src.tar.xz" -EngineSourceDirectory "$env:SEVENZIP_SOURCE_DIR"
