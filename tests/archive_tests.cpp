@@ -2,6 +2,7 @@
 #include "browser.hpp"
 #include "config.hpp"
 #include "security.hpp"
+#include "instance.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -170,7 +171,17 @@ int main(int argc, char** argv) {
         require(ranges[3].script == ap::Script::latin && ranges[3].length == 2);
         require(ranges[4].script == ap::Script::cjk && ranges[4].length == 2);
         namespace cfg = chaoszip::config;
-        cfg::Settings settings{prefs, keys};
+        cfg::Settings settings{prefs, keys, true};
+        require(!cfg::Settings{}.single_instance);
+        require(cfg::parse("[general]\nsingle_instance=1\n").single_instance);
+        require(!cfg::parse("[general]\nsingle_instance=0\n").single_instance);
+        namespace inst = chaoszip::instance;
+        inst::Request request{L"7z", {fs::path(L"C:\\sample folder\\中文.7z")}};
+        require(inst::decode(inst::encode(request)) == request);
+        require(inst::decode(inst::encode({})) == inst::Request{});
+        require(!inst::decode(std::array{L'x'}));
+        require(!inst::decode(std::array{L'\0', L'x', L'\0'}));
+        require(inst::quote(L"a b") == L"\"a b\"");
         require(cfg::parse(cfg::serialize(settings)) == settings);
         require(cfg::parse("\xef\xbb\xbf" + cfg::serialize(settings)) == settings);
         require(cfg::parse(cfg::serialize(settings) + "\n[future]\nui=Other\nopen=78,1\n") == settings);
@@ -190,6 +201,12 @@ int main(int argc, char** argv) {
         require(cfg::load(config) == cfg::Settings{} && !fs::exists(config));
         cfg::save(config, settings);
         require(cfg::load(config) == settings);
+        auto stale = settings;
+        stale.single_instance = false;
+        stale.appearance.ui_pt = 19;
+        cfg::save_section(config, stale, cfg::Section::appearance);
+        require(cfg::load(config).single_instance && cfg::load(config).appearance.ui_pt == 19);
+        cfg::save(config, settings);
         settings.appearance.ui_pt = 18;
         cfg::save(config, settings);
         require(cfg::load(config).hotkeys == keys);

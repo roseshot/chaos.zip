@@ -191,6 +191,50 @@ function Test-Tabs([IntPtr]$Main,[IntPtr]$List) {
     [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'close tab and restore archive')
     Write-Host 'Native tab open/switch/close smoke test passed.'
 }
+function Test-SingleInstance([IntPtr]$Main,[IntPtr]$List,[string]$Exe,[string]$Archive) {
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    $relay = Start-Process -FilePath $Exe -ArgumentList ('"'+$Archive+'"') -PassThru
+    try {
+        if (-not $relay.WaitForExit(20000)) { throw 'Second launch did not forward and exit' }
+        if ($relay.ExitCode -ne 0) { throw "Single-instance relay failed: $($relay.ExitCode)" }
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($List) -and [ChaosGui]::ListCount($List) -ge 4 } 'external launch opens second tab')
+        Invoke-Menu $Main 'Close tab'
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -ge 4 } 'close relayed archive')
+        Write-Host 'Single-instance process forwarding passed.'
+    } finally {
+        if (-not $relay.HasExited) { $relay.Kill(); $relay.WaitForExit() }
+        $relay.Dispose()
+    }
+}
+function Test-MultipleInstances([string]$Exe,[string]$Archive,[string]$OtherArchive) {
+    $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
+    try {
+        foreach ($path in @($Archive,$OtherArchive)) {
+            $p = Start-Process -FilePath $Exe -ArgumentList ('"'+$path+'"') -PassThru
+            $processes.Add($p)
+            $main = Wait-Until {
+                if ($p.HasExited) { throw "Independent process exited: $($p.ExitCode)" }
+                $h = [ChaosGui]::Find($p.Id,'chaoszip.Main','chaos.zip')
+                if ($h -ne [IntPtr]::Zero) { $h }
+            } 'independent process window'
+            $list = [ChaosGui]::GetDlgItem($main,107)
+            $tabs = [ChaosGui]::FindWindowEx($main,[IntPtr]::Zero,'SysTabControl32',$null)
+            [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'independent archive loaded')
+        }
+        if ($processes[0].Id -eq $processes[1].Id -or $processes[0].HasExited -or $processes[1].HasExited) {
+            throw 'Expected two live, independent processes'
+        }
+        Write-Host 'Multi-instance process isolation passed.'
+    } finally {
+        foreach ($p in $processes) {
+            if (-not $p.HasExited) {
+                [void]$p.CloseMainWindow()
+                if (-not $p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
+            }
+            $p.Dispose()
+        }
+    }
+}
 function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
     $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
     if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $MenuLabel" }
@@ -214,8 +258,10 @@ try {
     Set-Content (Join-Path $fixture '项目-2026.txt') 'Unicode filename'
     $zip = Join-Path $work 'example.zip'
     Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
+    $secondZip = Join-Path $work 'second archive 中文.zip'
+    Copy-Item $zip $secondZip
     foreach ($theme in @(@{Id=1;Name='main-light.png'},@{Id=2;Name='main-dark.png'})) {
-        $ini = "[appearance]" + [Environment]::NewLine + "theme=$($theme.Id)" + [Environment]::NewLine + "follow=0" + [Environment]::NewLine
+        $ini = "[general]`nsingle_instance=1`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
         [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
         try {
@@ -238,6 +284,7 @@ try {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
                 Test-Tabs $main $list
+                Test-SingleInstance $main $list (Join-Path $work 'chaos.zip.exe') $secondZip
             }
         } catch {
             Write-Host ([ChaosGui]::Describe($process.Id))
@@ -250,4 +297,6 @@ try {
             $process.Dispose()
         }
     }
+    [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),"[general]`nsingle_instance=0`n",[Text.UTF8Encoding]::new($false))
+    Test-MultipleInstances (Join-Path $work 'chaos.zip.exe') $zip $secondZip
 } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

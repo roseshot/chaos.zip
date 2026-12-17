@@ -59,3 +59,8 @@ Native workspace batch: independent archive tabs with nested temporary-file
 ownership, configurable tab navigation and Explorer reveal. First-party memory
 hardening uses MSVC stack cookies, CFG, NX/ASLR, x64 CET marking and compatible
 Windows process policies. Explorer drag-out and association registration remain open.
+
+Single-instance preference: installation/user/session-scoped rendezvous, path-only
+open requests and deferred UI queue, independent process launching when disabled,
+section-level config saves, startup and IPC serialization tests, and actual
+cross-process GUI smoke tests. Mode changes require closing all instances first.

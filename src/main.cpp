@@ -2,6 +2,7 @@
 #include "browser.hpp"
 #include "config.hpp"
 #include "security.hpp"
+#include "instance.hpp"
 #include "dialogs.h"
 #include <Windows.h>
 #include <windowsx.h>
@@ -30,12 +31,14 @@
 #include <limits>
 #include <cmath>
 #include <cwchar>
+#include <deque>
 
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
 namespace ap = chaoszip::appearance;
 namespace hk = chaoszip::hotkeys;
 namespace cfg = chaoszip::config;
+namespace inst = chaoszip::instance;
 namespace {
 enum {
     Open = 100,
@@ -74,13 +77,14 @@ enum {
     CloseTab,
     NextTab,
     PreviousTab,
-    RevealArchive
+    RevealArchive,
+    SingleInstance
 };
 constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,
     Test,      Cancel,     Rename,       NewFolder,  Refresh,      Up,          ActivateEntry,   SelectAll,
     CopyPaths, Properties, OpenEntry,    OpenNested, PreviousPage, NextPage,    Appearance,      HotkeySettings,
-    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive};
+    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive, SingleInstance};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -142,8 +146,10 @@ struct State : ArchiveView {
     UINT dpi = 96;
     bool dark = false, busy = false, done = false, closing = false, highContrast = false;
     cfg::Settings config;
-    fs::path configPath;
-    bool configLoadFailed = false;
+    fs::path configPath, executable;
+    bool configLoadFailed = false, singleInstance = false;
+    std::unique_ptr<inst::Coordinator> coordinator;
+    std::deque<inst::Request> openRequests;
     double textScale = 1.0, layoutScale = 1.0;
     std::wstring uiFamily, listFamily, monoFamily, cjkFamily;
     HFONT uiFont{}, listFont{}, monoFont{};
@@ -1067,7 +1073,7 @@ void controls(State& s) {
     EnableWindow(s.previous, !s.busy && s.pageStart > 0);
     EnableWindow(s.next, !s.busy && s.pageStart + pageSize < s.rows.size());
     if (s.menu) {
-        for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab})
+        for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab, SingleInstance})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
         for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll,
                        CopyPaths, Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})
@@ -1151,6 +1157,7 @@ void append_tab(State& s) {
 void new_tab(State& s) {
     if (s.busy)
         return;
+    if (!s.singleInstance) { inst::launch(s.executable, {}); return; }
     append_tab(s);
     restore_tab_view(s);
 }
@@ -1294,6 +1301,10 @@ std::optional<OpenSelection> choose_archive(HWND hwnd) {
     return OpenSelection{fs::path(raw), std::move(format)};
 }
 void open_archive(State& s, fs::path path, std::wstring format = {}) {
+    if (!s.singleInstance && !s.current.empty()) {
+        inst::launch(s.executable, inst::Request{std::move(format), {fs::absolute(path)}});
+        return;
+    }
     start(s, L"Reading archive", [&s, path = std::move(path), format = std::move(format)] {
         load_pending(s, path, ReadOptions{.password = prompt_for(s.hwnd), .format = format});
         s.transition = State::Transition::normal;
@@ -1406,6 +1417,10 @@ void create_from(State& s, std::vector<fs::path> files) {
                   }
               } wipe{options.password};
               auto actual = chaoszip::create(dest, files, s.progress, conflict, options);
+              if (!s.singleInstance && !s.current.empty()) {
+                  inst::launch(s.executable, inst::Request{options.format, {fs::absolute(actual)}});
+                  return;
+              }
               load_pending(s, actual,
                            ReadOptions{.password = [&options] { return options.password; }, .format = options.format});
               s.transition = State::Transition::normal;
@@ -1453,7 +1468,7 @@ bool apply_appearance(State& s, const ap::Preferences& p) {
     try {
         if (s.configPath.empty())
             return false;
-        cfg::save(s.configPath, s.config);
+        cfg::save_section(s.configPath, s.config, cfg::Section::appearance);
         return true;
     } catch (...) {
         return false;
@@ -1720,7 +1735,7 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
                 try {
                     if (s.configPath.empty())
                         throw std::runtime_error("No portable configuration path");
-                    cfg::save(s.configPath, s.config);
+                    cfg::save_section(s.configPath, s.config, cfg::Section::hotkeys);
                 } catch (...) {
                     MessageBoxW(
                         dlg, L"Shortcuts applied for this session, but the portable configuration could not be saved.",
@@ -1761,7 +1776,7 @@ bool dispatch_shortcut(State& s, const MSG& message) {
             return false;
     }
     if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
-        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && s.current.empty())
+        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance && s.current.empty())
         return false;
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
@@ -1784,6 +1799,16 @@ void command(State& s, int id) {
     }
     if (s.busy)
         return;
+    if (id == SingleInstance) {
+        auto desired = cfg::load(s.configPath);
+        desired.single_instance = !desired.single_instance;
+        cfg::save_section(s.configPath, desired, cfg::Section::general);
+        s.config.single_instance = desired.single_instance;
+        CheckMenuItem(s.menu, SingleInstance, MF_BYCOMMAND | (desired.single_instance ? MF_CHECKED : MF_UNCHECKED));
+        MessageBoxW(s.hwnd, L"Single-instance preference saved. Close all chaos.zip windows and restart to apply it.",
+                    L"Single instance", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
     if (id == NewTab) {
         new_tab(s);
         return;
@@ -2178,6 +2203,7 @@ HMENU make_menu() {
     AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(view, MF_STRING, Appearance, L"&Appearance...");
     AppendMenuW(view, MF_STRING, HotkeySettings, L"&Keyboard shortcuts...");
+    AppendMenuW(view, MF_STRING, SingleInstance, L"Single instance (restart required)");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"&File");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"&Edit");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"&View");
@@ -2312,6 +2338,44 @@ void update_progress(State& s) {
         info += L"  •  RAM available " + bytes_text(static_cast<double>(resources.available_memory));
     SetWindowTextW(s.metrics, info.c_str());
 }
+// All open requests are processed by the UI thread, not the WM_COPYDATA
+// callback. A busy worker or modal dialog delays the queue without losing paths.
+void drain_requests(State& s) {
+    if (s.busy || s.closing || !IsWindowEnabled(s.hwnd) || s.openRequests.empty())
+        return;
+    auto request = std::move(s.openRequests.front());
+    s.openRequests.pop_front();
+    if (request.paths.empty())
+        return;
+    if (request.paths.size() == 1 && fs::is_regular_file(request.paths.front())) {
+        open_archive(s, std::move(request.paths.front()), std::move(request.format));
+    } else if (request.format.empty() && std::ranges::all_of(request.paths, [](const auto& path) {
+        std::error_code ec;
+        return fs::is_regular_file(path, ec);
+    })) {
+        // Multiple archives opened through Explorer/CLI are independent opens.
+        for (auto it = request.paths.rbegin(); it != request.paths.rend(); ++it)
+            s.openRequests.push_front(inst::Request{{}, {std::move(*it)}});
+    } else {
+        dropped(s, std::move(request.paths));
+    }
+}
+inst::Request startup_request() {
+    int argc{};
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) throw std::runtime_error("Cannot read command line");
+    struct Free { LPWSTR* argv; ~Free() { LocalFree(argv); } } free{argv};
+    inst::Request request;
+    int first = 1;
+    if (argc >= 2 && std::wstring_view(argv[1]) == L"--open-format") {
+        if (argc != 4) throw std::runtime_error("Invalid archive format argument");
+        request.format = argv[2];
+        first = 3;
+    }
+    for (int index = first; index < argc; ++index)
+        request.paths.push_back(fs::absolute(argv[index]).lexically_normal());
+    return request;
+}
 LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* s = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
@@ -2322,6 +2386,31 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!s)
         return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
+    case WM_COPYDATA: {
+        if (!s->singleInstance || !s->coordinator || s->closing || !lp)
+            return FALSE;
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+        if (data->dwData != inst::copydata_tag || !data->lpData || !data->cbData ||
+            data->cbData % sizeof(wchar_t) != 0)
+            return FALSE;
+        try {
+            // Copy data while the synchronous message is live. Treat it solely
+            // as untrusted paths; never accept commands, passwords or pointers.
+            std::vector<wchar_t> payload(data->cbData / sizeof(wchar_t));
+            memcpy(payload.data(), data->lpData, data->cbData);
+            auto request = inst::decode(payload);
+            if (!request) return FALSE;
+            if (!request->paths.empty()) {
+                if (!SetTimer(hwnd, 3, 150, nullptr)) return FALSE;
+                s->openRequests.push_back(std::move(*request));
+            }
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+            return TRUE;
+        } catch (...) {
+            return FALSE;
+        }
+    }
     case requestPassword: {
         auto* value = reinterpret_cast<std::optional<std::wstring>*>(lp);
         if (value && !s->progress.cancel)
@@ -2387,6 +2476,9 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SendMessageW(s->list, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         SendMessageW(s->status, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         s->menu = make_menu();
+        if (!s->singleInstance)
+            ModifyMenuW(GetSubMenu(s->menu, 0), NewTab, MF_BYCOMMAND | MF_STRING, NewTab, L"New window");
+        CheckMenuItem(s->menu, SingleInstance, MF_BYCOMMAND | (s->config.single_instance ? MF_CHECKED : MF_UNCHECKED));
         update_shortcut_labels(*s, s->menu);
         SetMenu(hwnd, s->menu);
         DragAcceptFiles(hwnd, TRUE);
@@ -2610,6 +2702,12 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_TIMER: {
+        if (wp == 3) {
+            try { drain_requests(*s); }
+            catch (const std::exception& e) { MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR); }
+            if (s->openRequests.empty()) KillTimer(hwnd, 3);
+            return 0;
+        }
         if (wp == 2) {
             KillTimer(hwnd, 2);
             if (!s->busy)
@@ -2709,6 +2807,10 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        if (!s->closing && !s->openRequests.empty() &&
+            MessageBoxW(hwnd, L"Close and discard pending archive open requests?", L"chaos.zip",
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
+        s->openRequests.clear();
         if (s->busy) {
             s->closing = true;
             s->progress.cancel = true;
@@ -2717,6 +2819,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        if (s->coordinator) s->coordinator->unpublish(hwnd);
         PostQuitMessage(0);
         return 0;
     }
@@ -2744,12 +2847,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (length && length < path.size()) {
             path.resize(length);
-            s.configPath = fs::path(path).parent_path() / cfg::filename;
+            s.executable = fs::path(path);
+            s.configPath = s.executable.parent_path() / cfg::filename;
             s.config = cfg::load(s.configPath);
         } else
             s.configLoadFailed = true;
     } catch (...) {
         s.configLoadFailed = true;
+    }
+    inst::Request request;
+    try {
+        if (s.executable.empty()) throw std::runtime_error("Cannot locate executable");
+        request = startup_request();
+        s.singleInstance = s.config.single_instance;
+        if (s.singleInstance) {
+            s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
+            if (!s.coordinator->acquire_or_forward(request, s.executable)) return 0;
+        }
+    } catch (const std::exception& e) {
+        MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        return 1;
     }
     WNDCLASSW wc{};
     wc.hInstance = instance;
@@ -2763,6 +2880,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                               CW_USEDEFAULT, 900, 620, nullptr, nullptr, instance, &s);
     if (!hwnd)
         return 1;
+    try {
+        if (s.coordinator) s.coordinator->publish(hwnd);
+    } catch (const std::exception& e) {
+        MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        DestroyWindow(hwnd);
+        return 1;
+    }
     winrt::Windows::UI::ViewManagement::UISettings settings{nullptr};
     winrt::event_token textToken{};
     bool subscribed = false;
@@ -2778,22 +2902,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (s.configLoadFailed)
         MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
                     L"chaos.zip configuration", MB_ICONWARNING);
-    int argc{};
-    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv) {
-        try {
-            if (argc == 2 && fs::is_regular_file(argv[1]))
-                open_archive(s, argv[1]);
-            else if (argc > 1) {
-                std::vector<fs::path> paths;
-                for (int i = 1; i < argc; ++i)
-                    paths.emplace_back(argv[i]);
-                dropped(s, std::move(paths));
-            }
-        } catch (const std::exception& e) {
-            MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+    if (!request.paths.empty()) {
+        s.openRequests.push_back(std::move(request));
+        if (!SetTimer(hwnd, 3, 150, nullptr)) {
+            MessageBoxW(hwnd, L"Cannot queue archive open request.", L"chaos.zip", MB_ICONERROR);
+            DestroyWindow(hwnd);
+            return 1;
         }
-        LocalFree(argv);
     }
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

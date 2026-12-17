@@ -37,7 +37,8 @@ constexpr std::array<Command, count> catalog{
      {Action::close_tab, "close_tab", L"Close tab", {'W', ctrl | shift}},
      {Action::next_tab, "next_tab", L"Next tab", {VK_TAB, ctrl}},
      {Action::previous_tab, "previous_tab", L"Previous tab", {VK_TAB, ctrl | shift}},
-     {Action::reveal_archive, "reveal_archive", L"Show archive in Explorer", {}}}};
+     {Action::reveal_archive, "reveal_archive", L"Show archive in Explorer", {}},
+     {Action::single_instance, "single_instance", L"Toggle single instance (restart required)", {}}}};
 constexpr size_t index(Action action) {
     return static_cast<size_t>(action);
 }

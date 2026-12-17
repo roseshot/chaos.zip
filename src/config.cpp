@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "instance.hpp"
 #include <Windows.h>
 #include <objbase.h>
 #include <fstream>
@@ -48,7 +49,8 @@ std::string to_utf8(std::wstring_view text) {
 }
 }
 std::string serialize(const Settings& settings) {
-    return "[appearance]\n" + to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" +
+    return std::string("[general]\nsingle_instance=") + (settings.single_instance ? "1\n" : "0\n") +
+           "\n[appearance]\n" + to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" +
            hotkeys::serialize(settings.hotkeys);
 }
 Settings parse(std::string_view text) {
@@ -56,18 +58,24 @@ Settings parse(std::string_view text) {
         text.remove_prefix(3);
     // Validate the entire file, including sections not understood by this build.
     (void)from_utf8(text);
-    enum class Section { unknown, appearance, hotkeys } section = Section::unknown;
+    enum class Section { unknown, general, appearance, hotkeys } section = Section::unknown;
     std::string appearanceText, hotkeyText;
+    bool singleInstance = false;
     while (!text.empty()) {
         auto end = text.find('\n');
         auto line = text.substr(0, end);
         if (!line.empty() && line.back() == '\r')
             line.remove_suffix(1);
         if (line.starts_with('[')) {
-            section = line == "[appearance]" ? Section::appearance
+            section = line == "[general]" ? Section::general
+                      : line == "[appearance]" ? Section::appearance
                       : line == "[hotkeys]"  ? Section::hotkeys
                                              : Section::unknown;
         } else if (!line.empty() && !line.starts_with(';') && !line.starts_with('#')) {
+            if (section == Section::general) {
+                if (line == "single_instance=1") singleInstance = true;
+                else if (line == "single_instance=0") singleInstance = false;
+            }
             auto* destination = section == Section::appearance ? &appearanceText
                                 : section == Section::hotkeys  ? &hotkeyText
                                                                : nullptr;
@@ -80,7 +88,7 @@ Settings parse(std::string_view text) {
             break;
         text.remove_prefix(end + 1);
     }
-    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText)};
+    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText), singleInstance};
 }
 Settings load(const fs::path& path) {
     if (!fs::exists(path))
@@ -112,4 +120,25 @@ void save(const fs::path& path, const Settings& settings) {
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
         throw std::runtime_error("Cannot publish portable configuration");
 }
+void save_section(const fs::path& path, const Settings& settings, Section section) {
+    auto name = L"Local\\" + instance::scope(fs::absolute(path).parent_path()) + L".config";
+    struct Lock {
+        HANDLE mutex{};
+        bool owned{};
+        ~Lock() { if (owned) ReleaseMutex(mutex); if (mutex) CloseHandle(mutex); }
+    } lock{CreateMutexW(nullptr, FALSE, name.c_str())};
+    if (!lock.mutex) throw std::runtime_error("Cannot synchronize configuration");
+    auto status = WaitForSingleObject(lock.mutex, 5000);
+    if (status != WAIT_OBJECT_0 && status != WAIT_ABANDONED)
+        throw std::runtime_error("Configuration is busy");
+    lock.owned = true;
+    auto current = load(path);
+    switch (section) {
+    case Section::general: current.single_instance = settings.single_instance; break;
+    case Section::appearance: current.appearance = settings.appearance; break;
+    case Section::hotkeys: current.hotkeys = settings.hotkeys; break;
+    }
+    save(path, current);
+}
+
 }

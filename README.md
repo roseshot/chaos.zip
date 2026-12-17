@@ -190,7 +190,7 @@ if that directory is read-only, settings apply for the session with a warning.
 View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
 keys, clearing individual bindings, explicitly reassigning a conflicting chord,
 restoring defaults, and applying changes immediately. Menu labels follow the
-active bindings. The 31 commands use stable identifiers in the `[hotkeys]` section of
+active bindings. The 32 commands use stable identifiers in the `[hotkeys]` section of
 `chaoszip.ini` beside the executable. Text-editing shortcuts and IME
 input retain priority; list-only commands are active in the archive list.
 Windows-reserved shortcuts and global/background registration are not supported.
@@ -199,8 +199,8 @@ If the portable directory is read-only, changes apply for the current session.
 ### Portable configuration
 
 One UTF-8 INI file, `chaoszip.ini`, stores `[appearance]` and `[hotkeys]`.
-Both settings dialogs save the entire in-memory configuration through a shared
-atomic file replacement path. Missing files or sections use defaults; the
+Settings changes merge their own section into the current configuration under a
+session-local named mutex and use a shared atomic file replacement path. Missing files or sections use defaults; the
 application creates the file on the first successful settings save.
 Only the current UTF-8 INI layout is supported. This is a breaking configuration
 reset: no previous formats are read, converted or removed automatically.
@@ -240,7 +240,8 @@ persistent edit session. Nested and multi-volume edits remain unsupported.
 
 ### Tabs and process protection
 
-Open or create another archive to add a tab; Ctrl+T creates an empty tab,
+With single-instance mode enabled, open or create another archive to add a tab;
+Ctrl+T creates an empty tab,
 Ctrl+Tab / Ctrl+Shift+Tab switch tabs, and Ctrl+Shift+W closes a tab (including
 its nested views). Ctrl+W returns from a nested archive or closes a top-level tab.
 Each tab owns its listing, current folder, search, sorting, page and nested temp
@@ -256,3 +257,28 @@ access. The upstream DLL is not rebuilt, and no policy explicitly bans debugging
 child processes or unsigned official DLLs. CI prints PE load-config
 metadata and runtime mitigation status; unsupported runtime policies are not a
 startup gate. Explorer drag-out and association registration remain follow-up.
+
+### Single instance / independent processes
+
+View → Single instance (restart required) toggles the single-instance preference
+(default off). Close all windows of this portable installation and relaunch to
+apply a mode change. The setting is `[general]` / `single_instance=0` or `1`
+in the same UTF-8 `chaoszip.ini`.
+
+Off: launching an archive from Explorer or the command line starts an independent
+process. File → Open (including drag/drop Open as archive) uses the empty startup
+window for the first archive and launches a new process when an archive is already
+open. Creating an archive from an occupied window also opens the result in a new
+process; encrypted output may require entering its password again. Ctrl+T opens
+a new window.
+
+On: a session-local named mutex coordinates the primary instance per Windows user
+and executable path. Subsequent launches forward absolute file paths (and an
+optional explicit handler name) via WM_COPYDATA, acknowledge the request and exit.
+The existing UI queues opens during active work or modal dialogs, then opens each
+archive in its own tab. Empty launches activate the primary window. No passwords,
+commands, persistent IPC files, global hooks or elevation bypasses are involved.
+The normal Windows message-integrity rules remain in force. Unavailable or hung
+receivers report an error rather than silently opening a duplicate. Independent
+portable copies at different paths are not merged. The GUI workflow tests both
+cross-process modes using a disposable installation and Unicode archive names.
