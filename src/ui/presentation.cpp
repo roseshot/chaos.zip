@@ -326,10 +326,10 @@ void paint(State& s) {
             t->DrawText(L"chaos.zip", 9, s.title.Get(), D2D1::RectF(s.dip(20), s.dip(12), width - s.dip(20), s.dip(48)),
                         brush.Get());
             brush->SetColor(s.highContrast ? colorf(s.fg()) : s.dark ? D2D1::ColorF(0xB5B5B5) : D2D1::ColorF(0x555555));
-            auto line = s.current.empty() ? std::wstring(L"Native archive manager") : s.current.wstring();
-            if (!s.parents.empty())
-                line = std::format(L"{}  >  {}  (nested, read-only)", s.parents.front().path.filename().wstring(),
-                                   s.current.filename().wstring());
+            auto line = s.workspace.active().current.empty() ? std::wstring(L"Native archive manager") : s.workspace.active().current.wstring();
+            if (!s.workspace.active().parents.empty())
+                line = std::format(L"{}  >  {}  (nested, read-only)", s.workspace.active().parents.front().path.filename().wstring(),
+                                   s.workspace.active().current.filename().wstring());
             if (auto layout = make_text(s, line, s.subtitle.Get(), width - 2 * s.dip(20), s.dip(28), true))
                 t->DrawTextLayout(D2D1::Point2F(s.dip(20), s.dip(50)), layout.Get(), brush.Get(),
                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);

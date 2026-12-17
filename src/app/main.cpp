@@ -119,6 +119,17 @@ int run(HINSTANCE instance, int show) {
             DispatchMessageW(&msg);
         }
     }
+    // An unexpected message-loop exit must still service synchronous password
+    // callbacks while cancelling, before destroying the captured state.
+    if (s.task.running()) {
+        s.task.cancel();
+        while (!s.task.ready()) {
+            MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+            MSG sent{};
+            PeekMessageW(&sent, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+        (void)s.task.join();
+    }
     if (subscribed)
         try {
             settings.TextScaleFactorChanged(textToken);

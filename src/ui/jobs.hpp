@@ -3,9 +3,11 @@
 #include <functional>
 namespace chaoszip::ui {
 
-using Job = std::move_only_function<void()>;
+using Job = model::Task::Work;
 void start(State&, std::wstring, Job);
 void poll_job(State&);
 void controls(State&);
-void load_pending(State&, const fs::path&, const ReadOptions& = {}, const ParentArchive* = nullptr);
+enum class ViewPolicy { reset, retain };
+void load_pending(State&, const fs::path&, const ReadOptions& = {}, ViewPolicy = ViewPolicy::reset,
+                  const ParentArchive* = nullptr);
 }

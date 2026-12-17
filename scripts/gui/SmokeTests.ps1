@@ -5,12 +5,13 @@ function Test-SizeUnits([IntPtr]$List,[string]$Config) {
     if ($first -lt 0 -or $x -le 0) { throw 'Cannot locate size cells' }
     $hit = -1
     for ($y=$first+3; $y -lt $first+140; $y+=5) {
-        if (-not [ChaosGui]::ClickCell($List,$x,$y)) { throw 'Size click failed' }
+        if (-not [ChaosGui]::ClickCell($List,$x,$y)) { throw 'Size click could not be queued' }
+        Start-Sleep -Milliseconds 250
         if ((Get-Content $Config -Raw) -match '(?m)^size_base=1000\r?$') { $hit=$y; break }
     }
     if ($hit -lt 0) { throw 'Clicking Size did not switch to SI' }
     if (-not [ChaosGui]::ClickCell($List,$packedX,$hit)) { throw 'Packed click failed' }
-    if ((Get-Content $Config -Raw) -notmatch '(?m)^size_base=1024\r?$') { throw 'Clicking Packed did not restore IEC' }
+    [void](Wait-Until { (Get-Content $Config -Raw) -match '(?m)^size_base=1024\r?$' } 'click Packed and restore IEC')
     Write-Host 'Size/Packed cell click and persistence test passed.'
 }
 function Invoke-Menu([IntPtr]$Main,[string]$Label) {

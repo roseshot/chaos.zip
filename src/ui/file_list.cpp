@@ -4,10 +4,11 @@
 #include <utility>
 namespace chaoszip::ui {
 std::wstring cell_text(const State& s, size_t index, int column) {
-    if (index >= s.rows.size())
+    if (index >= s.workspace.active().rows.size())
         return {};
-    const auto& row = s.rows[index];
-    const Entry* e = row.index ? &s.entries[*row.index] : nullptr;
+    const auto& row = s.workspace.active().rows[index];
+    const Entry* e = row.index && *row.index < s.workspace.active().entries.size()
+                         ? &s.workspace.active().entries[*row.index] : nullptr;
     switch (column) {
     case 0:
         return row.name;
@@ -26,8 +27,8 @@ std::wstring cell_text(const State& s, size_t index, int column) {
 bool size_cell(const State& s, const NMITEMACTIVATE& click) {
     if (click.iItem < 0 || (click.iSubItem != 1 && click.iSubItem != 3))
         return false;
-    const auto index = s.pageStart + static_cast<size_t>(click.iItem);
-    return index < s.rows.size() && !s.rows[index].directory && s.rows[index].index.has_value();
+    const auto index = s.workspace.active().pageStart + static_cast<size_t>(click.iItem);
+    return index < s.workspace.active().rows.size() && !s.workspace.active().rows[index].directory && s.workspace.active().rows[index].index.has_value();
 }
 void update_size_headers(State& s) {
     const bool decimal = s.config.size_units == display::UnitSystem::si;
@@ -71,9 +72,9 @@ void refresh_file_images(State& s) {
     s.folderImage = shell_image(s, L"folder", FILE_ATTRIBUTE_DIRECTORY);
 }
 int row_image(State& s, size_t index) {
-    if (index >= s.rows.size())
+    if (index >= s.workspace.active().rows.size())
         return -1;
-    const auto& row = s.rows[index];
+    const auto& row = s.workspace.active().rows[index];
     if (row.directory)
         return s.folderImage;
     auto name = std::wstring_view(row.name);
@@ -144,7 +145,7 @@ LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
         const auto selected = (ListView_GetItemState(s.list, index, LVIS_SELECTED) & LVIS_SELECTED) != 0;
         auto fg = selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s.fg(),
              bg = selected ? GetSysColor(COLOR_HIGHLIGHT) : s.panel();
-        auto rowIndex = s.pageStart + static_cast<size_t>(index);
+        auto rowIndex = s.workspace.active().pageStart + static_cast<size_t>(index);
         auto text = cell_text(s, rowIndex, draw.iSubItem);
         auto textRect = rect;
         int image = draw.iSubItem == 0 ? row_image(s, rowIndex) : -1;

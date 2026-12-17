@@ -100,9 +100,12 @@ public static class ChaosGui {
         return rect.Bottom-origin.Y;
     }
     public static bool ClickCell(IntPtr list,int x,int y) {
-        IntPtr result, point=(IntPtr)((y<<16)|(x&0xffff));
-        return SendMessageTimeout(list,0x0201,(IntPtr)1,point,2,10000,out result)!=IntPtr.Zero &&
-               SendMessageTimeout(list,0x0202,IntPtr.Zero,point,2,10000,out result)!=IntPtr.Zero;
+        // A ListView can run a modal mouse-tracking loop on button-down.
+        // Queue both messages before waiting, rather than synchronously waiting
+        // for down to return before sending up.
+        IntPtr point=(IntPtr)((y<<16)|(x&0xffff));
+        return PostMessage(list,0x0201,(IntPtr)1,point) &&
+               PostMessage(list,0x0202,IntPtr.Zero,point);
     }
     public static bool HasFileImages(IntPtr list) {
         IntPtr images;

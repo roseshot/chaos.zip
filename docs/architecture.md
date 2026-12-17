@@ -12,8 +12,8 @@ chaos.zip is a native Windows desktop application using C++26 and the official
 | settings | Appearance, hotkeys, unified INI | platform |
 | platform | Instance routing and process hardening | Windows |
 
-The UI's private State stores window resources and the active archive view.
-Workspace owns tab navigation, jobs owns worker start/completion and progress,
+The UI's private State composes window resources, a model::Workspace, a model::Task, a PendingResult and transfer telemetry.
+The workspace model owns all tab data and nested temporary directories; the UI workspace module projects it into native controls. Task owns worker lifetime, cancellation and exception capture; jobs owns UI start/completion and progress,
 operations coordinates archive actions, commands routes menu/shortcut actions,
 and presentation/file_list owns drawing and icon lookup. Window dispatches
 messages; modal dialogs have separate implementations. The engine does not
@@ -23,7 +23,7 @@ in guids.cpp. The public API is in archive/archive.hpp.
 
 CMake uses explicit source lists and target dependencies, not file globs.
 Compiler options and pinned upstream acquisition live in cmake/. Test driver
-dispatches independent preferences, safe path/browser, archive roundtrip and sparse large-file suites.
+dispatches independent preferences, safe path/browser, workspace/task lifecycle, archive roundtrip and sparse large-file suites.
 GUI capture is split into PowerShell orchestration, capture helpers, smoke
 tests and a native C# interop source; C# is used only in CI, never in the app.
 No installed runtime, new service, registry configuration, compatibility layer,

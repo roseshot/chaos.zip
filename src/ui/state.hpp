@@ -1,6 +1,9 @@
 #pragma once
 #include "archive/archive.hpp"
 #include "model/browser.hpp"
+#include "model/workspace.hpp"
+#include "model/task.hpp"
+#include "ui/job_state.hpp"
 #include "settings/config.hpp"
 #include "platform/instance.hpp"
 #include "ui/commands.hpp"
@@ -23,58 +26,20 @@ using Microsoft::WRL::ComPtr;
 namespace ap = chaoszip::appearance;
 namespace cfg = chaoszip::config;
 namespace inst = chaoszip::instance;
-struct Revision {
-    uintmax_t size{};
-    fs::file_time_type modified{};
-    auto operator==(const Revision&) const -> bool = default;
-};
-Revision revision(const fs::path&);
-void check_revision(const fs::path&, const Revision&);
-struct ParentArchive {
-    fs::path path;
-    std::wstring format, directory, query;
-};
-struct ExternalCopy {
-    fs::path archive, disk;
-    Revision archiveRevision;
-    uint32_t index{};
-    std::wstring entryPath, format;
-};
-struct TemporaryDirectory {
-    fs::path path;
-    explicit TemporaryDirectory(fs::path value) : path(std::move(value)) {}
-    TemporaryDirectory(const TemporaryDirectory&) = delete;
-    TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
-    ~TemporaryDirectory() {
-        if (!path.empty()) {
-            std::error_code ec;
-            fs::remove_all(path, ec);
-        }
-    }
-};
-// One independently owned view, including its nested archive lifetimes.
-struct ArchiveView {
-    fs::path current;
-    std::vector<ParentArchive> parents;
-    std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
-    std::optional<ExternalCopy> externalCopy;
-    std::vector<Entry> entries;
-    std::vector<BrowserRow> rows;
-    std::wstring directory, query, currentFormat;
-    Revision currentRevision{};
-    int sortColumn = 0;
-    bool descending = false;
-    size_t pageStart = 0;
-};
-struct State : ArchiveView {
+using model::ArchiveView;
+using model::ExternalCopy;
+using model::ParentArchive;
+using model::Revision;
+using model::TemporaryDirectory;
+using model::revision;
+using model::check_revision;
+struct State {
     HWND hwnd{}, list{}, status{}, previous{}, next{}, up{}, address{}, search{}, meter{}, metrics{}, tabBar{};
-    // The active view lives in the base object. Only inactive slots hold their data.
-    std::vector<ArchiveView> tabs = std::vector<ArchiveView>(1);
-    size_t activeTab = 0;
+    model::Workspace workspace;
     HMENU menu{};
     std::array<HWND, 7> buttons{};
     UINT dpi = 96;
-    bool dark = false, busy = false, done = false, closing = false, highContrast = false;
+    bool dark = false, busy = false, closing = false, highContrast = false;
     cfg::Settings config;
     fs::path configPath, executable;
     bool configLoadFailed = false, singleInstance = false;
@@ -94,35 +59,17 @@ struct State : ArchiveView {
         if (monoFont)
             DeleteObject(monoFont);
     }
-    fs::path pendingPath;
-    std::unique_ptr<TemporaryDirectory> pendingTemp;
-    fs::path pendingExternal;
-    std::optional<ExternalCopy> pendingExternalCopy;
-    enum class Transition { none, normal, nested, parent } transition = Transition::none;
-    std::vector<Entry> pending;
-    std::vector<BrowserRow> pendingRows;
-    bool pendingView = false;
-    std::wstring viewDirectory, viewQuery;
-    int viewSort = 0;
-    bool viewDescending = false;
-    std::chrono::steady_clock::time_point sampled{};
-    uint64_t previousRead{}, previousWrite{}, previousDone{};
-    Phase previousPhase = Phase::idle;
-    ProgressUnit previousUnit = ProgressUnit::unknown;
-    double readRate{}, writeRate{}, workRate{};
-    bool resetting = false, pendingReady = false;
-    Revision pendingRevision{};
-    std::wstring pendingFormat;
+    PendingResult result;
+    TransferSample telemetry;
+    bool resetting = false;
     std::wstring message = L"Open an archive or create a new one.";
-    std::wstring error;
-    Progress progress;
-    std::jthread worker;
-    std::mutex lock;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTextFormat> title, subtitle, listText, metricText;
     ComPtr<ID2D1DCRenderTarget> dcTarget;
+    // Destroyed first, before any state captured by the worker.
+    model::Task task;
     int px(int n) const {
         return static_cast<int>(std::lround(n * layoutScale * dpi / 96.0));
     }

@@ -15,6 +15,9 @@ int main(int argc, char** argv) {
         if (suite == "unit") {
             preferences();
             paths_and_browser();
+            workspace_and_tasks();
+        } else if (suite == "workspace") {
+            workspace_and_tasks();
         } else if (suite == "preferences") {
             preferences();
         } else if (suite == "browser") {

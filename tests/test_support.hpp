@@ -11,4 +11,5 @@ void preferences();
 void paths_and_browser();
 void large_files();
 void roundtrip();
+void workspace_and_tasks();
 }

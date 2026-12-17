@@ -70,3 +70,9 @@ icons, lazily cached by extension, using synthetic paths and system image-list
 ownership. GUI capture verifies the presence of executable and list icons.
 
 Structural refactor: independent app, UI, archive, model, platform and settings modules; explicit per-module CMake targets and separate regression suites. Repair and split GUI capture tooling. See [Architecture](architecture.md).
+
+Workspace/task refactor: single ownership of tab views in the model, explicit
+load view policy, joined worker lifetime with exception_ptr and atomic completion,
+separate pending results and transfer samples, and regression tests for selection,
+cleanup, cancellation and restart. Queue GUI mouse down/up before awaiting results
+so native ListView tracking cannot block the smoke-test sender.

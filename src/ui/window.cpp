@@ -93,10 +93,10 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case requestPassword: {
         auto* value = reinterpret_cast<std::optional<std::wstring>*>(lp);
-        if (value && !s->progress.cancel)
+        if (value && !s->task.progress().cancel)
             *value = ask_password(hwnd);
         if (value && !*value)
-            s->progress.cancel = true;
+            s->task.progress().cancel = true;
         return 0;
     }
     case WM_CREATE: {
@@ -216,14 +216,14 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DRAWITEM: {
         auto* d = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
-        if (d->CtlType == ODT_TAB && d->hwndItem == s->tabBar && d->itemID < s->tabs.size()) {
-            const bool selected = d->itemID == s->activeTab;
+        if (d->CtlType == ODT_TAB && d->hwndItem == s->tabBar && d->itemID < s->workspace.count()) {
+            const bool selected = d->itemID == s->workspace.active_index();
             auto fill = selected ? (s->highContrast ? GetSysColor(COLOR_HIGHLIGHT)
                                     : s->dark       ? RGB(53, 71, 95)
                                                     : RGB(219, 233, 251))
                                  : s->panel();
             auto fg = selected && s->highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s->fg();
-            const auto text = tab_title(selected ? static_cast<const ArchiveView&>(*s) : s->tabs[d->itemID]);
+            const auto text = tab_title(s->workspace.view(d->itemID));
             auto brush = CreateSolidBrush(fill);
             FillRect(d->hDC, &d->rcItem, brush);
             DeleteObject(brush);
@@ -364,8 +364,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (h->idFrom == Entries && h->code == LVN_COLUMNCLICK && !s->busy) {
             auto column = reinterpret_cast<NMLISTVIEW*>(lp)->iSubItem;
-            rebuild(*s, s->directory, read_edit(hwnd, Search), column,
-                    s->sortColumn == column ? !s->descending : false);
+            rebuild(*s, s->workspace.active().directory, read_edit(hwnd, Search), column,
+                    s->workspace.active().sortColumn == column ? !s->workspace.active().descending : false);
             return 0;
         }
         if (h->idFrom == Entries && h->code == NM_CLICK && !s->busy) {
@@ -382,8 +382,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (h->idFrom == Entries && h->code == LVN_GETDISPINFOW) {
             auto* d = reinterpret_cast<NMLVDISPINFOW*>(lp);
             auto i = d->item.iItem;
-            if (i >= 0 && s->pageStart + static_cast<size_t>(i) < s->rows.size()) {
-                auto index = s->pageStart + static_cast<size_t>(i);
+            if (i >= 0 && s->workspace.active().pageStart + static_cast<size_t>(i) < s->workspace.active().rows.size()) {
+                auto index = s->workspace.active().pageStart + static_cast<size_t>(i);
                 try {
                     if ((d->item.mask & LVIF_TEXT) && d->item.pszText && d->item.cchTextMax > 0) {
                         auto text = cell_text(*s, index, d->item.iSubItem);
@@ -415,8 +415,14 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 2) {
             KillTimer(hwnd, 2);
-            if (!s->busy)
-                rebuild(*s, s->directory, read_edit(hwnd, Search), s->sortColumn, s->descending);
+            if (!s->busy) {
+                try {
+                    rebuild(*s, s->workspace.active().directory, read_edit(hwnd, Search),
+                            s->workspace.active().sortColumn, s->workspace.active().descending);
+                } catch (const std::exception& e) {
+                    MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+                }
+            }
             return 0;
         }
         if (wp != 1)
@@ -432,12 +438,13 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         s->openRequests.clear();
         if (s->busy) {
             s->closing = true;
-            s->progress.cancel = true;
+            s->task.progress().cancel = true;
             return 0;
         }
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        s->task.cancel();
         if (s->coordinator)
             s->coordinator->unpublish(hwnd);
         PostQuitMessage(0);
