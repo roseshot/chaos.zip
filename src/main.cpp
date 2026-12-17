@@ -533,15 +533,43 @@ std::wstring cell_text(const State& s, size_t index, int column) {
     case 0:
         return row.name;
     case 1:
-        return e && !row.directory ? display::size_text(e->size) : L"";
+        return e && !row.directory ? display::size_text(e->size, s.config.size_units) : L"";
     case 2:
         return row.directory ? L"Folder" : L"File";
     case 3:
-        return e && !row.directory ? display::size_text(e->packed) : L"";
+        return e && !row.directory ? display::size_text(e->packed, s.config.size_units) : L"";
     case 4:
         return e && e->encrypted ? L"Yes" : L"";
     default:
         return {};
+    }
+}
+bool size_cell(const State& s, const NMITEMACTIVATE& click) {
+    if (click.iItem < 0 || (click.iSubItem != 1 && click.iSubItem != 3))
+        return false;
+    const auto index = s.pageStart + static_cast<size_t>(click.iItem);
+    return index < s.rows.size() && !s.rows[index].directory && s.rows[index].index.has_value();
+}
+void update_size_headers(State& s) {
+    const bool decimal = s.config.size_units == display::UnitSystem::si;
+    LVCOLUMNW column{};
+    column.mask = LVCF_TEXT;
+    column.pszText = const_cast<wchar_t*>(decimal ? L"Size (SI)" : L"Size (IEC)");
+    ListView_SetColumn(s.list, 1, &column);
+    column.pszText = const_cast<wchar_t*>(decimal ? L"Packed (SI)" : L"Packed (IEC)");
+    ListView_SetColumn(s.list, 3, &column);
+}
+void toggle_size_units(State& s) {
+    s.config.size_units = s.config.size_units == display::UnitSystem::iec
+                              ? display::UnitSystem::si : display::UnitSystem::iec;
+    update_size_headers(s);
+    InvalidateRect(s.list, nullptr, TRUE);
+    try {
+        if (s.configPath.empty())
+            throw std::runtime_error("No portable configuration path");
+        cfg::save_section(s.configPath, s.config, cfg::Section::size_units);
+    } catch (...) {
+        SetWindowTextW(s.status, L"Size units changed for this session; could not save configuration.");
     }
 }
 LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
@@ -765,6 +793,7 @@ struct CreateDialog {
     std::vector<FormatInfo> formats;
     CreateOptions options;
     std::wstring extension;
+    display::UnitSystem size_units = display::UnitSystem::iec;
 };
 const FormatInfo* selected_format(HWND dlg, const CreateDialog& state) {
     auto index = SendDlgItemMessageW(dlg, IDC_FORMAT, CB_GETCURSEL, 0, 0);
@@ -864,7 +893,7 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
         const auto resources = system_resources();
         auto hint = std::format(L"System: {} available RAM / {} logical processors",
-                                display::size_text(resources.available_memory), resources.logical_processors);
+                                display::size_text(resources.available_memory, state->size_units), resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
         format_controls(dlg, *state);
         return TRUE;
@@ -939,8 +968,9 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return FALSE;
 }
-std::optional<CreateDialog> ask_create_options(HWND owner) {
+std::optional<CreateDialog> ask_create_options(HWND owner, display::UnitSystem sizeUnits) {
     CreateDialog state;
+    state.size_units = sizeUnits;
     state.formats = chaoszip::formats();
     std::erase_if(state.formats, [](const FormatInfo& format) { return !format.writable; });
     if (state.formats.empty())
@@ -1391,7 +1421,7 @@ void open_parent(State& s) {
 void create_from(State& s, std::vector<fs::path> files) {
     if (s.busy || files.empty())
         return;
-    auto options = ask_create_options(s.hwnd);
+    auto options = ask_create_options(s.hwnd, s.config.size_units);
     if (!options)
         return;
     auto dest = save_file(s.hwnd, options->options.format, options->extension);
@@ -1983,14 +2013,14 @@ void command(State& s, int id) {
     if (id == Properties && !s.current.empty()) {
         auto rows = selected_rows(s);
         auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}", s.current.wstring(),
-                                s.currentFormat, display::size_detail(s.currentRevision.size), s.entries.size());
+                                s.currentFormat, display::size_detail(s.currentRevision.size, s.config.size_units), s.entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += L"\n\nEntry: " + row.path;
             if (row.index) {
                 const auto& entry = s.entries[*row.index];
-                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size),
-                                    display::size_detail(entry.packed), entry.encrypted ? L"Yes" : L"No");
+                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.config.size_units),
+                                    display::size_detail(entry.packed, s.config.size_units), entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
             } else
@@ -2325,12 +2355,12 @@ void update_progress(State& s) {
     SetWindowTextW(s.status, status.c_str());
     auto free = s.progress.free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read), display::rate_text(s.readRate),
-                            display::size_text(written), display::rate_text(s.writeRate));
+    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.config.size_units), display::rate_text(s.readRate, s.config.size_units),
+                            display::size_text(written, s.config.size_units), display::rate_text(s.writeRate, s.config.size_units));
     if (free != Progress::unknown_space)
-        info += L"  •  Free " + display::size_text(free);
+        info += L"  •  Free " + display::size_text(free, s.config.size_units);
     if (resources.total_memory)
-        info += L"  •  RAM available " + display::size_text(resources.available_memory);
+        info += L"  •  RAM available " + display::size_text(resources.available_memory, s.config.size_units);
     SetWindowTextW(s.metrics, info.c_str());
 }
 // All open requests are processed by the UI thread, not the WM_COPYDATA
@@ -2459,6 +2489,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             c.cx = 100;
             ListView_InsertColumn(s->list, i, &c);
         }
+        update_size_headers(*s);
         s->status = CreateWindowW(L"STATIC", s->message.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0, hwnd,
                                   reinterpret_cast<HMENU>(Status), nullptr, nullptr);
         s->meter = CreateWindowW(PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, hwnd, nullptr,
@@ -2689,8 +2720,15 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     s->sortColumn == column ? !s->descending : false);
             return 0;
         }
+        if (h->idFrom == Entries && h->code == NM_CLICK && !s->busy) {
+            if (size_cell(*s, *reinterpret_cast<NMITEMACTIVATE*>(lp)))
+                toggle_size_units(*s);
+            return 0;
+        }
         if (h->idFrom == Entries && h->code == NM_DBLCLK) {
-            open_folder(*s, reinterpret_cast<NMITEMACTIVATE*>(lp)->iItem);
+            const auto& click = *reinterpret_cast<NMITEMACTIVATE*>(lp);
+            if (!size_cell(*s, click))
+                open_folder(*s, click.iItem);
             return 0;
         }
         if (h->idFrom == Entries && h->code == LVN_GETDISPINFOW) {

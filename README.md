@@ -290,3 +290,10 @@ Binary multiples use one decimal; byte counts below 1024 remain integers.
 Properties retains exact bytes alongside the readable size. Sorting and the
 archive engine continue to use original 64-bit byte counts. Transfer rates,
 free space and memory hints use the same unit conventions.
+
+Click a file's Size or Packed cell to switch between IEC (1024, KiB/MiB/GiB)
+and SI (1000, kB/MB/GB). All tabs in the current window share the preference,
+and future instances load it from `[general] size_base` in `chaoszip.ini`.
+Column headers indicate IEC/SI; header clicks still sort and file size cells
+never launch the associated application on double-click. Folder sizes stay blank.
+Properties retain exact bytes and rates/capacities follow the same preference.

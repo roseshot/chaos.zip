@@ -96,6 +96,24 @@ public static class ChaosGui {
         if(SendMessageTimeout(tabs,0x130B,IntPtr.Zero,IntPtr.Zero,2,1000,out index)==IntPtr.Zero)return -1;
         return index.ToInt64();
     }
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
+    public static int ColumnWidth(IntPtr list,int column) {
+        IntPtr width;
+        if(SendMessageTimeout(list,0x101D,(IntPtr)column,IntPtr.Zero,2,1000,out width)==IntPtr.Zero)return 0;
+        return width.ToInt32();
+    }
+    public static int FirstRowY(IntPtr list) {
+        IntPtr header;
+        if(SendMessageTimeout(list,0x101F,IntPtr.Zero,IntPtr.Zero,2,1000,out header)==IntPtr.Zero)return -1;
+        Rect rect; var origin=new Point(0,0);
+        if(!GetWindowRect(header,out rect)||!ClientToScreen(list,ref origin))return -1;
+        return rect.Bottom-origin.Y;
+    }
+    public static bool ClickCell(IntPtr list,int x,int y) {
+        IntPtr result, point=(IntPtr)((y<<16)|(x&0xffff));
+        return SendMessageTimeout(list,0x0201,(IntPtr)1,point,2,10000,out result)!=IntPtr.Zero &&
+               SendMessageTimeout(list,0x0202,IntPtr.Zero,point,2,10000,out result)!=IntPtr.Zero;
+    }
     public static long ListCount(IntPtr list) {
         IntPtr count;
         if(SendMessageTimeout(list,0x1004,IntPtr.Zero,IntPtr.Zero,2,1000,out count)==IntPtr.Zero)return -1;
@@ -173,6 +191,280 @@ function Invoke-Menu([IntPtr]$Main,[string]$Label) {
     $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$Label)
     if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $Label" }
     if (-not [ChaosGui]::PostMessage($Main,0x111,[IntPtr]$command,[IntPtr]::Zero)) { throw "Cannot invoke $Label" }
+}
+function Test-SizeUnits([IntPtr]$List,[string]$Config) {
+    $x = [ChaosGui]::ColumnWidth($List,0) + [int]([ChaosGui]::ColumnWidth($List,1)/2)
+    $packedX = [ChaosGui]::ColumnWidth($List,0) + [ChaosGui]::ColumnWidth($List,1) + [ChaosGui]::ColumnWidth($List,2) + [int]([ChaosGui]::ColumnWidth($List,3)/2)
+    $first = [ChaosGui]::FirstRowY($List)
+    if ($first -lt 0 -or $x -le 0) { throw 'Cannot locate size cells' }
+    # Folders precede files. Find the first regular-file row by clicking the
+    # Size column; folder cells must not change the preference.
+    $hit = -1
+    for ($y=$first+3; $y -lt $first+100; $y+=5) {
+        if (-not [ChaosGui]::ClickCell($List,$x,$y)) { throw 'Size click failed' }
+        if ((Get-Content $Config -Raw) -match '(?m)^size_base=1000\r?
+    # Exercise actual native controls and menu commands, independent of foreground focus.
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    if ($tabs -eq [IntPtr]::Zero) { throw 'Native tab control missing' }
+    $entries = [ChaosGui]::ListCount($List)
+    if ([ChaosGui]::TabCount($tabs) -ne 1 -or $entries -lt 4) { throw 'Unexpected initial tab state' }
+    Invoke-Menu $Main 'New tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'new empty tab')
+    Invoke-Menu $Main 'Previous tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'restore archive tab')
+    Save-Window $Main 'tabs.png'
+    Invoke-Menu $Main 'Next tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'next empty tab')
+    Invoke-Menu $Main 'Close tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'close tab and restore archive')
+    Write-Host 'Native tab open/switch/close smoke test passed.'
+}
+function Test-SingleInstance([IntPtr]$Main,[IntPtr]$List,[string]$Exe,[string]$Archive) {
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    $relay = Start-Process -FilePath $Exe -ArgumentList ('"'+$Archive+'"') -PassThru
+    try {
+        if (-not $relay.WaitForExit(20000)) { throw 'Second launch did not forward and exit' }
+        if ($relay.ExitCode -ne 0) { throw "Single-instance relay failed: $($relay.ExitCode)" }
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($List) -and [ChaosGui]::ListCount($List) -ge 4 } 'external launch opens second tab')
+        Invoke-Menu $Main 'Close tab'
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -ge 4 } 'close relayed archive')
+        Write-Host 'Single-instance process forwarding passed.'
+    } finally {
+        if (-not $relay.HasExited) { $relay.Kill(); $relay.WaitForExit() }
+        $relay.Dispose()
+    }
+}
+function Test-MultipleInstances([string]$Exe,[string]$Archive,[string]$OtherArchive) {
+    $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
+    try {
+        foreach ($path in @($Archive,$OtherArchive)) {
+            $p = Start-Process -FilePath $Exe -ArgumentList ('"'+$path+'"') -PassThru
+            $processes.Add($p)
+            $main = Wait-Until {
+                if ($p.HasExited) { throw "Independent process exited: $($p.ExitCode)" }
+                $h = [ChaosGui]::Find($p.Id,'chaoszip.Main','chaos.zip')
+                if ($h -ne [IntPtr]::Zero) { $h }
+            } 'independent process window'
+            $list = [ChaosGui]::GetDlgItem($main,107)
+            $tabs = [ChaosGui]::FindWindowEx($main,[IntPtr]::Zero,'SysTabControl32',$null)
+            [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'independent archive loaded')
+        }
+        if ($processes[0].Id -eq $processes[1].Id -or $processes[0].HasExited -or $processes[1].HasExited) {
+            throw 'Expected two live, independent processes'
+        }
+        Write-Host 'Multi-instance process isolation passed.'
+    } finally {
+        foreach ($p in $processes) {
+            if (-not $p.HasExited) {
+                [void]$p.CloseMainWindow()
+                if (-not $p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
+            }
+            $p.Dispose()
+        }
+    }
+}
+function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
+    $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
+    if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $MenuLabel" }
+    if (-not [ChaosGui]::PostMessage($Main,0x111,[IntPtr]$command,[IntPtr]::Zero)) { throw "Cannot open $Title" }
+    $dialog = Wait-Until { $h=[ChaosGui]::Find($Process.Id,'#32770',$Title); if($h -ne [IntPtr]::Zero){$h} } $Title
+    Save-Window $dialog $Name
+    [void][ChaosGui]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+    [void](Wait-Until { [ChaosGui]::IsWindowEnabled($Main) } "close $Title")
+}
+# Use only a synthetic fixture and a disposable copy of the portable application.
+$work = Join-Path ([IO.Path]::GetTempPath()) ("chaoszip-capture-"+[guid]::NewGuid())
+New-Item -ItemType Directory -Force $work | Out-Null
+try {
+    Copy-Item $exe (Join-Path $work 'chaos.zip.exe')
+    Copy-Item (Join-Path (Split-Path $exe) '7z.dll') $work
+    $fixture = Join-Path $work 'fixture'
+    New-Item -ItemType Directory -Force (Join-Path $fixture 'Documents'),(Join-Path $fixture 'Source') | Out-Null
+    Set-Content (Join-Path $fixture 'README.md') '# chaos.zip screenshot fixture'
+    Set-Content (Join-Path $fixture 'Documents/notes.txt') 'Sample document'
+    Set-Content (Join-Path $fixture 'Source/main.cpp') 'int main() { return 0; }'
+    Set-Content (Join-Path $fixture '项目-2026.txt') 'Unicode filename'
+    # Include a multi-MiB fixture so screenshots demonstrate readable units.
+    [IO.File]::WriteAllBytes((Join-Path $fixture 'sample.bin'),[byte[]]::new(1572864))
+    $zip = Join-Path $work 'example.zip'
+    Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
+    $secondZip = Join-Path $work 'second archive 中文.zip'
+    Copy-Item $zip $secondZip
+    foreach ($theme in @(@{Id=1;Name='main-light.png'},@{Id=2;Name='main-dark.png'})) {
+        $ini = "[general]`nsingle_instance=1`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
+        [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
+        $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
+        try {
+            Write-Host "Application PID $($process.Id), session $($process.SessionId); capture session $([Diagnostics.Process]::GetCurrentProcess().SessionId), interactive=$([Environment]::UserInteractive)"
+            $main = Wait-Until {
+                if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
+                $h=[ChaosGui]::Find($process.Id,'chaoszip.Main','chaos.zip')
+                if($h -ne [IntPtr]::Zero){$h}
+            } 'application main window'
+            Write-Host ([ChaosGui]::Describe($process.Id))
+            $list = [ChaosGui]::GetDlgItem($main,107)
+            if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
+            [void](Wait-Until { [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'archive fixture loaded')
+            Write-Host "Fixture entry count: $([ChaosGui]::ListCount($list))"
+            $width = [Math]::Min(1100,[ChaosGui]::GetSystemMetrics(0)-40)
+            $height = [Math]::Min(700,[ChaosGui]::GetSystemMetrics(1)-70)
+            if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
+            Save-Window $main $theme.Name
+            if ($theme.Id -eq 1) {
+                Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
+                Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
+                Test-SizeUnits $list (Join-Path $work 'chaoszip.ini')
+                Test-Tabs $main $list
+                Test-SingleInstance $main $list (Join-Path $work 'chaos.zip.exe') $secondZip
+            }
+        } catch {
+            Write-Host ([ChaosGui]::Describe($process.Id))
+            throw
+        } finally {
+            if (-not $process.HasExited) {
+                [void]$process.CloseMainWindow()
+                if (-not $process.WaitForExit(5000)) { $process.Kill(); $process.WaitForExit() }
+            }
+            $process.Dispose()
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),"[general]`nsingle_instance=0`n",[Text.UTF8Encoding]::new($false))
+    Test-MultipleInstances (Join-Path $work 'chaos.zip.exe') $zip $secondZip
+} finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+) { $hit=$y; break }
+    }
+    if ($hit -lt 0) { throw 'Clicking Size did not switch to SI' }
+    if (-not [ChaosGui]::ClickCell($List,$packedX,$hit)) { throw 'Packed click failed' }
+    if ((Get-Content $Config -Raw) -notmatch '(?m)^size_base=1024\r?
+    # Exercise actual native controls and menu commands, independent of foreground focus.
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    if ($tabs -eq [IntPtr]::Zero) { throw 'Native tab control missing' }
+    $entries = [ChaosGui]::ListCount($List)
+    if ([ChaosGui]::TabCount($tabs) -ne 1 -or $entries -lt 4) { throw 'Unexpected initial tab state' }
+    Invoke-Menu $Main 'New tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'new empty tab')
+    Invoke-Menu $Main 'Previous tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'restore archive tab')
+    Save-Window $Main 'tabs.png'
+    Invoke-Menu $Main 'Next tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'next empty tab')
+    Invoke-Menu $Main 'Close tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'close tab and restore archive')
+    Write-Host 'Native tab open/switch/close smoke test passed.'
+}
+function Test-SingleInstance([IntPtr]$Main,[IntPtr]$List,[string]$Exe,[string]$Archive) {
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    $relay = Start-Process -FilePath $Exe -ArgumentList ('"'+$Archive+'"') -PassThru
+    try {
+        if (-not $relay.WaitForExit(20000)) { throw 'Second launch did not forward and exit' }
+        if ($relay.ExitCode -ne 0) { throw "Single-instance relay failed: $($relay.ExitCode)" }
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($List) -and [ChaosGui]::ListCount($List) -ge 4 } 'external launch opens second tab')
+        Invoke-Menu $Main 'Close tab'
+        [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -ge 4 } 'close relayed archive')
+        Write-Host 'Single-instance process forwarding passed.'
+    } finally {
+        if (-not $relay.HasExited) { $relay.Kill(); $relay.WaitForExit() }
+        $relay.Dispose()
+    }
+}
+function Test-MultipleInstances([string]$Exe,[string]$Archive,[string]$OtherArchive) {
+    $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
+    try {
+        foreach ($path in @($Archive,$OtherArchive)) {
+            $p = Start-Process -FilePath $Exe -ArgumentList ('"'+$path+'"') -PassThru
+            $processes.Add($p)
+            $main = Wait-Until {
+                if ($p.HasExited) { throw "Independent process exited: $($p.ExitCode)" }
+                $h = [ChaosGui]::Find($p.Id,'chaoszip.Main','chaos.zip')
+                if ($h -ne [IntPtr]::Zero) { $h }
+            } 'independent process window'
+            $list = [ChaosGui]::GetDlgItem($main,107)
+            $tabs = [ChaosGui]::FindWindowEx($main,[IntPtr]::Zero,'SysTabControl32',$null)
+            [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'independent archive loaded')
+        }
+        if ($processes[0].Id -eq $processes[1].Id -or $processes[0].HasExited -or $processes[1].HasExited) {
+            throw 'Expected two live, independent processes'
+        }
+        Write-Host 'Multi-instance process isolation passed.'
+    } finally {
+        foreach ($p in $processes) {
+            if (-not $p.HasExited) {
+                [void]$p.CloseMainWindow()
+                if (-not $p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
+            }
+            $p.Dispose()
+        }
+    }
+}
+function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
+    $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
+    if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $MenuLabel" }
+    if (-not [ChaosGui]::PostMessage($Main,0x111,[IntPtr]$command,[IntPtr]::Zero)) { throw "Cannot open $Title" }
+    $dialog = Wait-Until { $h=[ChaosGui]::Find($Process.Id,'#32770',$Title); if($h -ne [IntPtr]::Zero){$h} } $Title
+    Save-Window $dialog $Name
+    [void][ChaosGui]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
+    [void](Wait-Until { [ChaosGui]::IsWindowEnabled($Main) } "close $Title")
+}
+# Use only a synthetic fixture and a disposable copy of the portable application.
+$work = Join-Path ([IO.Path]::GetTempPath()) ("chaoszip-capture-"+[guid]::NewGuid())
+New-Item -ItemType Directory -Force $work | Out-Null
+try {
+    Copy-Item $exe (Join-Path $work 'chaos.zip.exe')
+    Copy-Item (Join-Path (Split-Path $exe) '7z.dll') $work
+    $fixture = Join-Path $work 'fixture'
+    New-Item -ItemType Directory -Force (Join-Path $fixture 'Documents'),(Join-Path $fixture 'Source') | Out-Null
+    Set-Content (Join-Path $fixture 'README.md') '# chaos.zip screenshot fixture'
+    Set-Content (Join-Path $fixture 'Documents/notes.txt') 'Sample document'
+    Set-Content (Join-Path $fixture 'Source/main.cpp') 'int main() { return 0; }'
+    Set-Content (Join-Path $fixture '项目-2026.txt') 'Unicode filename'
+    # Include a multi-MiB fixture so screenshots demonstrate readable units.
+    [IO.File]::WriteAllBytes((Join-Path $fixture 'sample.bin'),[byte[]]::new(1572864))
+    $zip = Join-Path $work 'example.zip'
+    Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
+    $secondZip = Join-Path $work 'second archive 中文.zip'
+    Copy-Item $zip $secondZip
+    foreach ($theme in @(@{Id=1;Name='main-light.png'},@{Id=2;Name='main-dark.png'})) {
+        $ini = "[general]`nsingle_instance=1`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
+        [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
+        $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
+        try {
+            Write-Host "Application PID $($process.Id), session $($process.SessionId); capture session $([Diagnostics.Process]::GetCurrentProcess().SessionId), interactive=$([Environment]::UserInteractive)"
+            $main = Wait-Until {
+                if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
+                $h=[ChaosGui]::Find($process.Id,'chaoszip.Main','chaos.zip')
+                if($h -ne [IntPtr]::Zero){$h}
+            } 'application main window'
+            Write-Host ([ChaosGui]::Describe($process.Id))
+            $list = [ChaosGui]::GetDlgItem($main,107)
+            if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
+            [void](Wait-Until { [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'archive fixture loaded')
+            Write-Host "Fixture entry count: $([ChaosGui]::ListCount($list))"
+            $width = [Math]::Min(1100,[ChaosGui]::GetSystemMetrics(0)-40)
+            $height = [Math]::Min(700,[ChaosGui]::GetSystemMetrics(1)-70)
+            if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
+            Save-Window $main $theme.Name
+            if ($theme.Id -eq 1) {
+                Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
+                Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
+                Test-Tabs $main $list
+                Test-SingleInstance $main $list (Join-Path $work 'chaos.zip.exe') $secondZip
+            }
+        } catch {
+            Write-Host ([ChaosGui]::Describe($process.Id))
+            throw
+        } finally {
+            if (-not $process.HasExited) {
+                [void]$process.CloseMainWindow()
+                if (-not $process.WaitForExit(5000)) { $process.Kill(); $process.WaitForExit() }
+            }
+            $process.Dispose()
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),"[general]`nsingle_instance=0`n",[Text.UTF8Encoding]::new($false))
+    Test-MultipleInstances (Join-Path $work 'chaos.zip.exe') $zip $secondZip
+} finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+) { throw 'Clicking Packed did not restore IEC' }
+    Write-Host 'Size/Packed cell click and persistence test passed.'
 }
 function Test-Tabs([IntPtr]$Main,[IntPtr]$List) {
     # Exercise actual native controls and menu commands, independent of foreground focus.

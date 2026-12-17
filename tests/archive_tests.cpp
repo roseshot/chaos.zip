@@ -134,6 +134,15 @@ int main(int argc, char** argv) {
         require(display::rate_text(1536.0) == L"1.5 KiB/s");
         require(display::rate_text(0.0) == L"0.0 B/s");
         require(display::rate_text(-1.0) == L"—");
+        constexpr auto si = display::UnitSystem::si;
+        require(display::size_text(999, si) == L"999 B");
+        require(display::size_text(1000, si) == L"1.0 kB");
+        require(display::size_text(1536, si) == L"1.5 kB");
+        require(display::size_text(1048576, si) == L"1.0 MB");
+        require(display::size_text(999999, si) == L"1.0 MB");
+        require(display::size_text(UINT64_MAX, si) == L"18.4 EB");
+        require(display::size_detail(1000, si) == L"1.0 kB (1000 bytes)");
+        require(display::rate_text(1000.0, si) == L"1.0 kB/s");
         const auto mitigation = chaoszip::security::harden_process();
         std::println(
             "Process mitigations: heap={}, DLL search={}, bottom-up ASLR={}, high entropy={}, System32={}, CFG={}",
@@ -188,7 +197,9 @@ int main(int argc, char** argv) {
         require(ranges[3].script == ap::Script::latin && ranges[3].length == 2);
         require(ranges[4].script == ap::Script::cjk && ranges[4].length == 2);
         namespace cfg = chaoszip::config;
-        cfg::Settings settings{prefs, keys, true};
+        cfg::Settings settings{prefs, keys, true, si};
+        require(cfg::parse("[general]\nsize_base=1000\n").size_units == si);
+        require(cfg::parse("[general]\nsize_base=1024\n").size_units == display::UnitSystem::iec);
         require(!cfg::Settings{}.single_instance);
         require(cfg::parse("[general]\nsingle_instance=1\n").single_instance);
         require(!cfg::parse("[general]\nsingle_instance=0\n").single_instance);
@@ -223,6 +234,11 @@ int main(int argc, char** argv) {
         stale.appearance.ui_pt = 19;
         cfg::save_section(config, stale, cfg::Section::appearance);
         require(cfg::load(config).single_instance && cfg::load(config).appearance.ui_pt == 19);
+        stale.size_units = display::UnitSystem::iec;
+        cfg::save_section(config, stale, cfg::Section::size_units);
+        auto merged = cfg::load(config);
+        require(merged.single_instance && merged.appearance.ui_pt == 19 && merged.hotkeys == keys &&
+                merged.size_units == display::UnitSystem::iec);
         cfg::save(config, settings);
         settings.appearance.ui_pt = 18;
         cfg::save(config, settings);
