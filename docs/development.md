@@ -94,12 +94,13 @@ Explorer quick action batch: static single-selection Extract here / folder and o
 Compress 7z / ZIP, strict command-line parsing, collision-safe output selection,
 existing task progress and password flow, registry and archive regression tests.
 
-I18n reorganization: English, Simplified Chinese and Traditional Chinese; stable
+I18n batch: English, Traditional Chinese, Japanese, Spanish and Arabic; stable
 message IDs in `src/i18n/catalog.inc`, shared native dialog layout and locale headers,
 Windows preferred-language negotiation, positional format placeholders, localized
 validation errors and independently persisted language preference. Add translations
 and native resource coverage when adding a locale. Keep diagnostic details and all
-machine-readable keys independent of the UI locale. No legacy translation layer.
+machine-readable keys independent of the UI locale. Native RTL window/dialog/menu
+layout, bidi rendering and localized screenshot coverage. No legacy translation layer.
 
 Multi-volume archive batch: generic numbered 7z/ZIP creation, upstream seekable
 Split reading, physical revision tracking and aggregate size, ordinary and

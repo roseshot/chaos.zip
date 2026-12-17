@@ -68,7 +68,7 @@ INT_PTR CALLBACK name_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 state->value = std::move(name);
                 EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
+                i18n::message_box(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
             }
             return TRUE;
         }
@@ -299,7 +299,7 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 opts.encrypt_headers = format->header_encryption && IsDlgButtonChecked(dlg, IDC_HEADERS) == BST_CHECKED;
                 if (opts.encrypt_headers && password.empty()) {
-                    MessageBoxW(dlg, i18n::text(i18n::Text::password_required), L"chaos.zip", MB_ICONINFORMATION);
+                    i18n::message_box(dlg, i18n::text(i18n::Text::password_required), L"chaos.zip", MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (!password.empty())
@@ -307,7 +307,7 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 else
                     opts.password.reset();
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
+                i18n::message_box(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
                 return TRUE;
             }
             SetDlgItemTextW(dlg, IDC_PASSWORD, L"");

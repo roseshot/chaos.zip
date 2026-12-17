@@ -9,10 +9,23 @@
 #include <stdexcept>
 
 namespace chaoszip::i18n {
-enum class Language { en_us, zh_hans, zh_hant };
-enum class Preference { system, en_us, zh_hans, zh_hant };
+enum class Language { en_us, zh_hant, ja_jp, es_es, ar_sa, count };
+enum class Preference { system, en_us, zh_hant, ja_jp, es_es, ar_sa, count };
+struct Locale {
+    Language language;
+    Preference preference;
+    std::string_view tag;
+    const wchar_t* windows_name;
+    const wchar_t* native_name;
+    LANGID resource;
+    bool rtl;
+};
+[[nodiscard]] std::span<const Locale> locales() noexcept;
+[[nodiscard]] bool rtl(Language) noexcept;
+[[nodiscard]] bool rtl() noexcept;
+int message_box(HWND, LPCWSTR, LPCWSTR, UINT);
 enum class Text {
-#define CZ_TEXT(id, en, hans, hant) id,
+#define CZ_TEXT(id, ...) id,
 #include "i18n/catalog.inc"
 #undef CZ_TEXT
     count

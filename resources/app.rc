@@ -11,12 +11,24 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 
-LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
-#include "locales/zh-Hans.h"
-#include "dialogs.rcinc"
-#include "locales/undef.h"
-
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 #include "locales/zh-Hant.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+#include "locales/ja-JP.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN
+#include "locales/es-ES.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA
+#define CZ_RTL
+#include "locales/ar-SA.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+#undef CZ_RTL

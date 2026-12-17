@@ -87,12 +87,12 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 p.follow_text_scale = IsDlgButtonChecked(dlg, IDC_FOLLOW_TEXT) == BST_CHECKED;
                 p.ligatures = IsDlgButtonChecked(dlg, IDC_LIGATURES) == BST_CHECKED;
                 if (!apply_appearance(*s, p))
-                    MessageBoxW(dlg, i18n::text(i18n::Text::appearance_save_failed), i18n::text(i18n::Text::appearance),
+                    i18n::message_box(dlg, i18n::text(i18n::Text::appearance_save_failed), i18n::text(i18n::Text::appearance),
                                 MB_ICONWARNING);
                 if (LOWORD(wp) == IDOK)
                     EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::appearance), MB_ICONERROR);
+                i18n::message_box(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::appearance), MB_ICONERROR);
             }
             return TRUE;
         }
@@ -162,7 +162,7 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
             if (auto other = hk::lookup(data.draft, chord); other && action_index(*other) != data.selected) {
                 auto question = i18n::format(i18n::Text::shortcut_conflict_question, hk::label(chord),
                                              i18n::text(hk::commands()[action_index(*other)].label));
-                if (MessageBoxW(dlg, question.c_str(), i18n::text(i18n::Text::shortcut_conflict),
+                if (i18n::message_box(dlg, question.c_str(), i18n::text(i18n::Text::shortcut_conflict),
                                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
                     populate_shortcuts(dlg, data);
                     return 0;
@@ -174,7 +174,7 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
             return 0;
         } catch (...) {
             data.recording = false;
-            MessageBoxW(dlg, i18n::text(i18n::Text::shortcut_record_failed), i18n::text(i18n::Text::keyboard_shortcuts),
+            i18n::message_box(dlg, i18n::text(i18n::Text::shortcut_record_failed), i18n::text(i18n::Text::keyboard_shortcuts),
                         MB_ICONERROR);
             return 0;
         }
@@ -238,13 +238,13 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
                 update_shortcut_labels(s, s.window.menu);
                 DrawMenuBar(s.window.hwnd);
                 if (!saved) {
-                    MessageBoxW(dlg, i18n::text(i18n::Text::shortcuts_save_failed),
+                    i18n::message_box(dlg, i18n::text(i18n::Text::shortcuts_save_failed),
                                 i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONWARNING);
                 }
                 if (id == IDOK)
                     EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONERROR);
+                i18n::message_box(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONERROR);
             }
             return TRUE;
         }

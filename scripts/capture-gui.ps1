@@ -22,7 +22,9 @@ try {
     Set-Content (Join-Path $fixture 'README.md') '# chaos.zip screenshot fixture'
     Set-Content (Join-Path $fixture 'Documents/notes.txt') 'Sample document'
     Set-Content (Join-Path $fixture 'Source/main.cpp') 'int main() { return 0; }'
-    Set-Content (Join-Path $fixture '项目-2026.txt') 'Unicode filename'
+    Set-Content (Join-Path $fixture '項目-2026.txt') 'Unicode filename'
+    Set-Content (Join-Path $fixture '日本語-2026.txt') 'Japanese filename'
+    Set-Content (Join-Path $fixture 'ملف-2026.txt') 'Arabic filename'
     [IO.File]::WriteAllBytes((Join-Path $fixture 'sample.bin'),[byte[]]::new(1572864))
     $zip = Join-Path $work 'example.zip'
     Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
@@ -30,8 +32,10 @@ try {
     Copy-Item $zip $secondZip
     foreach ($theme in @(@{Id=1;Name='main-light.png';Language='en-US'},
                          @{Id=2;Name='main-dark.png';Language='en-US'},
-                         @{Id=1;Name='main-zh-Hans.png';Language='zh-Hans';Appearance='外观';Menu='外观(A)...';Dialog='appearance-zh-Hans.png'},
-                         @{Id=1;Name='main-zh-Hant.png';Language='zh-Hant';Appearance='外觀';Menu='外觀(A)...';Dialog='appearance-zh-Hant.png'})) {
+                         @{Id=1;Name='main-zh-Hant.png';Language='zh-Hant';Appearance='外觀';Menu='外觀(A)...';Dialog='appearance-zh-Hant.png'},
+                         @{Id=1;Name='main-ja-JP.png';Language='ja-JP';Appearance='外観';Menu='外観(A)...';Dialog='appearance-ja-JP.png'},
+                         @{Id=1;Name='main-es-ES.png';Language='es-ES';Appearance='Apariencia';Menu='Apariencia...';Dialog='appearance-es-ES.png'},
+                         @{Id=1;Name='main-ar-SA.png';Language='ar-SA';Appearance='المظهر';Menu='المظهر...';Dialog='appearance-ar-SA.png'})) {
         $ini = "[general]`nsingle_instance=1`nlanguage=$($theme.Language)`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
         [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
@@ -45,6 +49,12 @@ try {
             Write-Host ([ChaosGui]::Describe($process.Id))
             $list = [ChaosGui]::GetDlgItem($main,107)
             if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
+            $tabs = [ChaosGui]::FindWindowEx($main,[IntPtr]::Zero,'SysTabControl32',$null)
+            if ($tabs -eq [IntPtr]::Zero) { throw 'Native tabs missing' }
+            $rtl = $theme.Language -eq 'ar-SA'
+            foreach ($control in @($main,$list,$tabs)) {
+                if ([ChaosGui]::IsMirrored($control) -ne $rtl) { throw "Incorrect window layout for $($theme.Language)" }
+            }
             [void](Wait-Until { [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'archive fixture loaded')
             Write-Host "Fixture entry count: $([ChaosGui]::ListCount($list))"
             if (-not [ChaosGui]::HasFileImages($list) -or -not [ChaosGui]::HasAppIcon($main)) { throw 'Native icon resources missing' }

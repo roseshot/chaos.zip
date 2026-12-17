@@ -62,7 +62,9 @@ travel through the file-open IPC channel.
 Internationalization: `src/i18n` owns stable typed message IDs, positional
 format arguments, language negotiation, localized validation errors and native
 dialog selection. `resources/dialogs.rcinc` is one shared dialog layout compiled
-with three locale-specific resource catalogs. The selected UI language is fixed
+with five locale-specific resource catalogs. The locale table drives tags, menu
+choices, native resource IDs and direction. Arabic uses mirrored native window
+and dialog geometry, native ListView rendering and DirectWrite RTL text. The selected UI language is fixed
 for each running instance; the config session persists only its language tag.
 Archive/model identifiers, paths, IPC and keyboard bindings remain invariant.
 Tests enumerate the actual executable's dialog languages and check placeholders

@@ -25,7 +25,7 @@ int run(HINSTANCE instance, int show) {
     (void)chaoszip::security::harden_process();
     i18n::initialize(i18n::Preference::system);
     if (!supported()) {
-        MessageBoxW(nullptr, i18n::text(i18n::Text::unsupported_os), L"chaos.zip", MB_ICONERROR);
+        i18n::message_box(nullptr, i18n::text(i18n::Text::unsupported_os), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
     try {
@@ -53,7 +53,7 @@ int run(HINSTANCE instance, int show) {
             s.settings.open(s.executable.parent_path() / cfg::filename);
         }
     } catch (const std::exception& e) {
-        MessageBoxW(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+        i18n::message_box(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
     i18n::initialize(s.settings.values().language);
@@ -73,7 +73,7 @@ int run(HINSTANCE instance, int show) {
                 return 0;
         }
     } catch (const std::exception& e) {
-        MessageBoxW(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+        i18n::message_box(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
     WNDCLASSEXW wc{sizeof(wc)};
@@ -89,15 +89,16 @@ int run(HINSTANCE instance, int show) {
                                            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     if (!RegisterClassExW(&wc))
         return 1;
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"chaos.zip", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                              CW_USEDEFAULT, 900, 620, nullptr, nullptr, instance, &s);
+    const DWORD ex = i18n::rtl() ? WS_EX_LAYOUTRTL | WS_EX_NOINHERITLAYOUT | WS_EX_RTLREADING : 0;
+    HWND hwnd = CreateWindowExW(ex, wc.lpszClassName, L"chaos.zip", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 900, 620, nullptr, nullptr, instance, &s);
     if (!hwnd)
         return 1;
     try {
         if (s.coordinator)
             s.coordinator->publish(hwnd);
     } catch (const std::exception& e) {
-        MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+        i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         DestroyWindow(hwnd);
         return 1;
     }
@@ -114,19 +115,19 @@ int run(HINSTANCE instance, int show) {
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
     if (s.settings.load_failed())
-        MessageBoxW(hwnd, i18n::text(i18n::Text::config_load_failed), i18n::text(i18n::Text::config_title),
+        i18n::message_box(hwnd, i18n::text(i18n::Text::config_load_failed), i18n::text(i18n::Text::config_title),
                     MB_ICONWARNING);
     if (quick) {
         try {
             start_quick_action(s, std::move(*quick));
         } catch (const std::exception& e) {
-            MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         }
     }
     if (!request.paths.empty()) {
         s.openRequests.push_back(std::move(request));
         if (!SetTimer(hwnd, 3, 150, nullptr)) {
-            MessageBoxW(hwnd, i18n::text(i18n::Text::queue_failed), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(hwnd, i18n::text(i18n::Text::queue_failed), L"chaos.zip", MB_ICONERROR);
             DestroyWindow(hwnd);
             return 1;
         }

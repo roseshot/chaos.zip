@@ -94,7 +94,8 @@ ComPtr<IDWriteTextLayout> make_text(RenderResources& render, const ap::Preferenc
     if (FAILED(render.write->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format, width, height,
                                               layout.GetAddressOf())))
         return {};
-    layout->SetTextAlignment(right ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
+    const bool rtl = format->GetReadingDirection() == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    layout->SetTextAlignment(right && !rtl ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
     ComPtr<IDWriteInlineObject> ellipsis;
     if (SUCCEEDED(render.write->CreateEllipsisTrimmingSign(format, ellipsis.GetAddressOf()))) {
         DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};

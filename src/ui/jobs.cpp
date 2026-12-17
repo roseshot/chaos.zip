@@ -225,7 +225,7 @@ void poll_job(State& state) {
             if (!s->result.pendingExternal.empty()) {
                 bool marked = mark_internet_zone(s->result.pendingExternal);
                 if (marked ||
-                    MessageBoxW(hwnd, i18n::text(i18n::Text::zone_warning), i18n::text(i18n::Text::open_entry),
+                    i18n::message_box(hwnd, i18n::text(i18n::Text::zone_warning), i18n::text(i18n::Text::open_entry),
                                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
                     SHELLEXECUTEINFOW launch{};
                     launch.cbSize = sizeof(launch);
@@ -240,7 +240,7 @@ void poll_job(State& state) {
                             s->workspace.active().externalCopy = std::move(s->result.pendingExternalCopy);
                         SetWindowTextW(s->window.status, message.c_str());
                     } else
-                        MessageBoxW(hwnd, i18n::text(i18n::Text::external_open_failed), L"chaos.zip", MB_ICONERROR);
+                        i18n::message_box(hwnd, i18n::text(i18n::Text::external_open_failed), L"chaos.zip", MB_ICONERROR);
                 }
             }
             if (auto warnings = s->task.progress().metadata_warnings.load(); warnings) {
@@ -265,9 +265,9 @@ void poll_job(State& state) {
                 try {
                     std::rethrow_exception(error);
                 } catch (const std::exception& e) {
-                    MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                    i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
                 } catch (...) {
-                    MessageBoxW(hwnd, i18n::text(i18n::Text::unknown_error), L"chaos.zip", MB_ICONERROR);
+                    i18n::message_box(hwnd, i18n::text(i18n::Text::unknown_error), L"chaos.zip", MB_ICONERROR);
                 }
             }
         }

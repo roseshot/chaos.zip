@@ -66,18 +66,16 @@ void command(State& s, int id) {
     }
     if (s.busy)
         return;
-    if (id >= LanguageSystem && id <= LanguageTraditional) {
-        constexpr std::array choices{i18n::Preference::system, i18n::Preference::en_us, i18n::Preference::zh_hans,
-                                     i18n::Preference::zh_hant};
-        const auto selected = choices[static_cast<size_t>(id - LanguageSystem)];
+    if (id >= LanguageSystem && id <= LanguageLast) {
+        const auto selected = static_cast<i18n::Preference>(id - LanguageSystem);
         if (selected == s.settings.values().language)
             return;
         if (!s.settings.set_language(selected)) {
-            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::language_save_failed), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::language_save_failed), L"chaos.zip", MB_ICONERROR);
             return;
         }
         update_language_check(s.window.menu, selected);
-        MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::language_saved), L"chaos.zip", MB_ICONINFORMATION);
+        i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::language_saved), L"chaos.zip", MB_ICONINFORMATION);
         return;
     }
     if (id == ShellSettings) {
@@ -87,7 +85,7 @@ void command(State& s, int id) {
     if (id == SingleInstance) {
         const bool enabled = s.settings.toggle_single_instance();
         CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
-        MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::single_saved), i18n::text(i18n::Text::single_instance),
+        i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::single_saved), i18n::text(i18n::Text::single_instance),
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -136,7 +134,7 @@ void command(State& s, int id) {
             s.workspace.active().entries[copy.index].path != copy.entryPath)
             throw i18n::Error(i18n::Text::err_entry_missing);
         auto question = i18n::format(i18n::Text::writeback_question, copy.entryPath, copy.disk.wstring());
-        if (MessageBoxW(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::writeback_title),
+        if (i18n::message_box(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::writeback_title),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
         start(s, i18n::text(i18n::Text::updating_archive), [&s, copy = std::move(copy)] {
@@ -188,7 +186,7 @@ void command(State& s, int id) {
     if (id == Rename && !s.workspace.active().current.empty()) {
         auto rows = selected_rows(s);
         if (rows.size() != 1) {
-            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_rename), L"chaos.zip", MB_ICONINFORMATION);
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_rename), L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         auto leaf = fs::path(rows.front().path).filename().wstring();
@@ -285,7 +283,7 @@ void command(State& s, int id) {
                 text += i18n::text(i18n::Text::implicit_folder);
         } else if (!rows.empty())
             text += i18n::format(i18n::Text::selected_rows, rows.size());
-        MessageBoxW(s.window.hwnd, text.c_str(), i18n::text(i18n::Text::properties), MB_OK | MB_ICONINFORMATION);
+        i18n::message_box(s.window.hwnd, text.c_str(), i18n::text(i18n::Text::properties), MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (id == PreviousPage && s.workspace.active().pageStart >= pageSize) {
@@ -311,7 +309,7 @@ void command(State& s, int id) {
     }
     if (id == Create || (id == Add && !s.workspace.active().current.empty())) {
         int choice =
-            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_folders),
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_folders),
                         id == Create ? i18n::text(i18n::Text::create_archive) : i18n::text(i18n::Text::add_archive),
                         MB_YESNOCANCEL | MB_ICONQUESTION);
         if (choice == IDCANCEL)
@@ -328,11 +326,11 @@ void command(State& s, int id) {
     if (id == Remove && !s.workspace.active().current.empty()) {
         auto indices = selection(s);
         if (indices.empty()) {
-            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_remove), L"chaos.zip", MB_ICONINFORMATION);
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_remove), L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         auto question = i18n::format(i18n::Text::remove_question, indices.size());
-        if (MessageBoxW(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::remove_archive),
+        if (i18n::message_box(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::remove_archive),
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
         auto source = s.workspace.active().current;
@@ -352,11 +350,11 @@ void command(State& s, int id) {
     if ((id == Extract || id == ExtractSelected || id == ExtractAll) && !s.workspace.active().current.empty()) {
         auto indices = id == ExtractAll ? std::vector<uint32_t>{} : selection(s);
         if (id == ExtractSelected && indices.empty()) {
-            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_extract), L"chaos.zip", MB_ICONINFORMATION);
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_extract), L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         if (id == Extract && !indices.empty()) {
-            int scope = MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::extract_question),
+            int scope = i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::extract_question),
                                     i18n::text(i18n::Text::extract_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
             if (scope == IDCANCEL)
                 return;
@@ -376,7 +374,7 @@ void command(State& s, int id) {
         TASKDIALOGCONFIG config{};
         config.cbSize = sizeof(config);
         config.hwndParent = s.window.hwnd;
-        config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+        config.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION | (i18n::rtl() ? TDF_RTL_LAYOUT : 0));
         config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
         config.pszWindowTitle = L"chaos.zip";
         config.pszMainInstruction = i18n::text(i18n::Text::conflict_prompt);
@@ -411,7 +409,7 @@ void update_language_check(HMENU root, i18n::Preference preference) {
     if (view) {
         const auto language = GetSubMenu(view, GetMenuItemCount(view) - 1);
         if (language)
-            CheckMenuRadioItem(language, LanguageSystem, LanguageTraditional,
+            CheckMenuRadioItem(language, LanguageSystem, LanguageLast,
                                LanguageSystem + static_cast<UINT>(preference), MF_BYCOMMAND);
     }
 }
@@ -461,9 +459,8 @@ HMENU make_menu() {
     AppendMenuW(view, MF_STRING, ShellSettings, i18n::text(i18n::Text::menu_shell));
     auto language = CreatePopupMenu();
     AppendMenuW(language, MF_STRING, LanguageSystem, i18n::text(i18n::Text::system_language));
-    AppendMenuW(language, MF_STRING, LanguageEnglish, L"English");
-    AppendMenuW(language, MF_STRING, LanguageSimplified, L"简体中文");
-    AppendMenuW(language, MF_STRING, LanguageTraditional, L"繁體中文");
+    for (const auto& item : i18n::locales())
+        AppendMenuW(language, MF_STRING, LanguageSystem + static_cast<UINT>(item.preference), item.native_name);
     AppendMenuW(view, MF_POPUP, reinterpret_cast<UINT_PTR>(language), i18n::text(i18n::Text::language));
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(file), i18n::text(i18n::Text::menu_file));
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), i18n::text(i18n::Text::menu_edit));
@@ -479,12 +476,12 @@ void context_menu(State& s, LPARAM lp) {
         int focused = ListView_GetNextItem(s.window.list, -1, LVNI_FOCUSED);
         if (focused >= 0 && ListView_GetItemRect(s.window.list, focused, &item, LVIR_BOUNDS)) {
             pt = {item.left, item.bottom};
-            ClientToScreen(s.window.list, &pt);
+            MapWindowPoints(s.window.list, nullptr, &pt, 1);
         } else
             GetCursorPos(&pt);
     } else {
         POINT client = pt;
-        ScreenToClient(s.window.list, &client);
+        MapWindowPoints(nullptr, s.window.list, &client, 1);
         LVHITTESTINFO hit{};
         hit.pt = client;
         int item = ListView_HitTest(s.window.list, &hit);
@@ -515,7 +512,7 @@ void context_menu(State& s, LPARAM lp) {
     add(CopyPaths, i18n::text(i18n::Text::copy_paths), !rows.empty());
     add(Properties, i18n::text(i18n::Text::properties));
     add(Refresh, i18n::text(i18n::Text::refresh));
-    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, s.window.hwnd, nullptr);
+    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | (i18n::rtl() ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0), pt.x, pt.y, 0, s.window.hwnd, nullptr);
     DestroyMenu(menu);
     if (id)
         SendMessageW(s.window.hwnd, WM_COMMAND, id, 0);

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,13 +36,12 @@ std::vector<std::wstring> fields(std::wstring_view value) {
 BOOL CALLBACK collect_languages(HMODULE, LPCWSTR, LPCWSTR, WORD lang, LONG_PTR value) {
     // Fixed-size result avoids throwing through the Win32 callback.
     auto& mask = *reinterpret_cast<unsigned*>(value);
-    using i18n::Language;
-    if (lang == i18n::resource_language(Language::en_us))
-        mask |= 1;
-    if (lang == i18n::resource_language(Language::zh_hans))
-        mask |= 2;
-    if (lang == i18n::resource_language(Language::zh_hant))
-        mask |= 4;
+    const auto languages = i18n::locales();
+    for (size_t i = 0; i < languages.size(); ++i)
+        if (lang == languages[i].resource)
+            mask |= 1u << i;
+    if (std::ranges::none_of(languages, [&](const i18n::Locale& item) { return item.resource == lang; }))
+        mask |= 1u << 31;
     return TRUE;
 }
 void native_resources() {
@@ -62,7 +62,20 @@ void native_resources() {
         unsigned mask{};
         require(EnumResourceLanguagesW(handle, RT_DIALOG, MAKEINTRESOURCEW(id), collect_languages,
                                        reinterpret_cast<LONG_PTR>(&mask)));
-        require(mask == 7);
+        require(mask == (1u << i18n::locales().size()) - 1);
+        for (const auto& locale : i18n::locales()) {
+            auto resource = FindResourceExW(handle, RT_DIALOG, MAKEINTRESOURCEW(id), locale.resource);
+            require(resource != nullptr && SizeofResource(handle, resource) >= 18);
+            auto loaded = LoadResource(handle, resource);
+            auto bytes = loaded ? static_cast<const unsigned char*>(LockResource(loaded)) : nullptr;
+            require(bytes != nullptr);
+            WORD signature{};
+            DWORD exStyle{};
+            std::memcpy(&signature, bytes + 2, sizeof(signature));
+            std::memcpy(&exStyle, bytes + 8, sizeof(exStyle));
+            require(signature == 0xffff);
+            require(((exStyle & WS_EX_LAYOUTRTL) != 0) == locale.rtl);
+        }
     }
 }
 }
@@ -72,20 +85,26 @@ void internationalization() {
     using i18n::Text;
     using namespace std::literals;
     require(i18n::resolve(Preference::system, std::array{L"de-DE"sv, L"zh-HK"sv, L"en-US"sv}) == Language::zh_hant);
-    require(i18n::resolve(Preference::system, std::array{L"ZH-hans-CN"sv}) == Language::zh_hans);
-    require(i18n::resolve(Preference::system, std::array{L"zh-SG"sv}) == Language::zh_hans);
+    require(i18n::resolve(Preference::system, std::array{L"zh-CN"sv, L"ja-JP"sv}) == Language::ja_jp);
+    require(i18n::resolve(Preference::system, std::array{L"zh-SG"sv}) == Language::en_us);
     require(i18n::resolve(Preference::system, std::array{L"zh-TW"sv}) == Language::zh_hant);
+    require(i18n::resolve(Preference::system, std::array{L"es-MX"sv}) == Language::es_es);
+    require(i18n::resolve(Preference::system, std::array{L"ar-EG"sv}) == Language::ar_sa);
     require(i18n::resolve(Preference::system, std::array{L"en-GB"sv, L"zh-TW"sv}) == Language::en_us);
-    require(i18n::resolve(Preference::system, std::array{L"ja-JP"sv}) == Language::en_us);
-    require(i18n::resolve(Preference::zh_hant, std::array{L"en-US"sv}) == Language::zh_hant);
-    for (auto choice : {Preference::system, Preference::en_us, Preference::zh_hans, Preference::zh_hant})
-        require(i18n::parse_preference(i18n::tag(choice)) == choice);
-    require(i18n::parse_preference("ZH-hAnT") == Preference::zh_hant);
     require(i18n::parse_preference("unknown") == Preference::system);
+    require(i18n::parse_preference("ZH-hAnT") == Preference::zh_hant);
+    for (const auto& item : i18n::locales()) {
+        require(i18n::parse_preference(i18n::tag(item.preference)) == item.preference);
+        require(i18n::resolve(item.preference, {}) == item.language);
+        const auto parsed = cfg::parse(std::string("[general]\nlanguage=") + std::string(item.tag) + "\n");
+        require(parsed.language == item.preference && cfg::parse(cfg::serialize(parsed)).language == item.preference);
+        require(i18n::rtl(item.language) == (item.language == Language::ar_sa));
+    }
     for (size_t n = 0; n < static_cast<size_t>(Text::count); ++n) {
         auto id = static_cast<Text>(n);
         auto expected = fields(i18n::text(id, Language::en_us));
-        for (auto lang : {Language::en_us, Language::zh_hans, Language::zh_hant}) {
+        for (const auto& locale : i18n::locales()) {
+            const auto lang = locale.language;
             std::wstring_view value(i18n::text(id, lang));
             require(!value.empty() && fields(value) == expected);
             if (!expected.empty()) {
@@ -95,13 +114,17 @@ void internationalization() {
         }
     }
     const auto before = hotkeys::serialize(hotkeys::defaults());
-    i18n::initialize(Preference::zh_hans);
-    require(std::wstring_view(i18n::text(Text::open)) == L"打开");
+    i18n::initialize(Preference::ar_sa);
+    require(i18n::rtl() && std::wstring_view(i18n::text(Text::open)) == L"فتح");
     require(i18n::format(Text::selected_rows, 2).find(L"2") != std::wstring::npos);
     require(i18n::error_text(i18n::Error(Text::err_single_name)) == i18n::text(Text::err_single_name));
     i18n::initialize(Preference::zh_hant);
     require(std::wstring_view(i18n::text(Text::open)) == L"開啟");
     require(hotkeys::serialize(hotkeys::defaults()) == before);
+    i18n::initialize(Preference::ja_jp);
+    require(!i18n::rtl() && std::wstring_view(i18n::text(Text::open)) == L"開く");
+    i18n::initialize(Preference::es_es);
+    require(std::wstring_view(i18n::text(Text::open)) == L"Abrir");
     i18n::initialize(Preference::en_us);
     require(std::wstring_view(i18n::text(Text::open)) == L"Open");
     SYSTEMTIME date{2026, 12, 5, 18, 12, 30, 0, 0};

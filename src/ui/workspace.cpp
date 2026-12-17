@@ -84,7 +84,7 @@ void open_folder(State& s, int item) {
             try {
                 open_entry(s, s.workspace.active().rows[index], false);
             } catch (const std::exception& e) {
-                MessageBoxW(s.window.hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                i18n::message_box(s.window.hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             }
     }
 }

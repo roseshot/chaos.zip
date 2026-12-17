@@ -118,6 +118,10 @@ void draw_file_image(State& s, HDC dc, RECT rect, int image, COLORREF background
     DestroyIcon(icon);
 }
 LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
+    // The mirrored native ListView owns its bidi text, icons and column geometry.
+    // Do not bind a Direct2D DC target to its mirrored device context.
+    if (i18n::rtl())
+        return CDRF_DODEFAULT;
     switch (draw.nmcd.dwDrawStage) {
     case CDDS_PREPAINT:
         return CDRF_NOTIFYITEMDRAW;

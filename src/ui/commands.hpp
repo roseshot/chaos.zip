@@ -46,9 +46,7 @@ enum {
     SingleInstance,
     ShellSettings,
     LanguageSystem,
-    LanguageEnglish,
-    LanguageSimplified,
-    LanguageTraditional
+    LanguageLast = LanguageSystem + static_cast<int>(i18n::Preference::count) - 1
 };
 inline constexpr std::array<int, hk::count> shortcutCommands{
     Open,         Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,

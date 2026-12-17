@@ -380,13 +380,16 @@ name without replacing existing archives. Failed/cancelled extraction may leave
 completed output files. Re-register to change the context menus; removing registration
 removes the quick actions as well. No additional configuration file or shell DLL.
 
-### Languages / 国际化 / 國際化
+### Languages / 國際化
 
-Choose View → Language: Follow Windows, English, 简体中文 or 繁體中文.
-The preference is a stable BCP 47 tag (`en-US`, `zh-Hans`, `zh-Hant`) or `system`
+Choose View → Language: Follow Windows, English, 繁體中文, 日本語, Español or العربية.
+The preference is a stable BCP 47 tag (`en-US`, `zh-Hant`, `ja-JP`, `es-ES`, `ar-SA`) or `system`
 in `[general] language` in the sole `chaoszip.ini`. Restart all windows to apply.
 Windows preferred UI languages are consulted in order; unsupported languages
-fall back to English. All first-party menus, controls, dialogs, operation
+fall back to English if no supported preferred language is found. Arabic mirrors the main window,
+native tabs, file list, menus and dialog templates, with RTL reading order. The
+mirrored list uses native rendering to avoid mirrored Direct2D DC issues.
+Archive names and paths are not rewritten. All first-party menus, controls, dialogs, operation
 messages and shortcut labels use embedded translations. Windows-owned controls
 use installed OS UI languages; low-level engine and OS error details remain
 available in their original diagnostic language. Date/time follows Windows regional

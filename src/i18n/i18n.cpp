@@ -9,11 +9,25 @@
 namespace chaoszip::i18n {
 namespace {
 constexpr std::array catalog{
-#define CZ_TEXT(id, en, hans, hant) std::array{en, hans, hant},
+#define CZ_TEXT(id, ...) std::array{__VA_ARGS__},
 #include "i18n/catalog.inc"
 #undef CZ_TEXT
 };
 static_assert(catalog.size() == static_cast<size_t>(Text::count));
+constexpr std::array locale_table{
+    Locale{Language::en_us, Preference::en_us, "en-US", L"en-US", L"English", MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), false},
+    Locale{Language::zh_hant, Preference::zh_hant, "zh-Hant", L"zh-TW", L"繁體中文", MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL), false},
+    Locale{Language::ja_jp, Preference::ja_jp, "ja-JP", L"ja-JP", L"日本語", MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), false},
+    Locale{Language::es_es, Preference::es_es, "es-ES", L"es-ES", L"Español", MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH_MODERN), false},
+    Locale{Language::ar_sa, Preference::ar_sa, "ar-SA", L"ar-SA", L"العربية", MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), true}
+};
+static_assert(locale_table.size() == static_cast<size_t>(Language::count));
+static_assert(locale_table.size() + 1 == static_cast<size_t>(Preference::count));
+static_assert(catalog[0].size() == locale_table.size());
+const Locale& locale(Language lang) noexcept {
+    const auto i = static_cast<size_t>(lang);
+    return locale_table[i < locale_table.size() ? i : 0];
+}
 static_assert([] {
     for (const auto& row : catalog)
         for (auto value : row)
@@ -33,10 +47,14 @@ bool prefix(std::wstring_view value, std::wstring_view first) noexcept {
 std::optional<Language> match(std::wstring_view value) noexcept {
     if (prefix(value, L"zh-Hant") || prefix(value, L"zh-TW") || prefix(value, L"zh-HK") || prefix(value, L"zh-MO"))
         return Language::zh_hant;
-    if (prefix(value, L"zh"))
-        return Language::zh_hans;
     if (prefix(value, L"en"))
         return Language::en_us;
+    if (prefix(value, L"ja"))
+        return Language::ja_jp;
+    if (prefix(value, L"es"))
+        return Language::es_es;
+    if (prefix(value, L"ar"))
+        return Language::ar_sa;
     return {};
 }
 std::wstring utf8(std::string_view value) {
@@ -54,50 +72,39 @@ std::wstring utf8(std::string_view value) {
     return result;
 }
 }
+std::span<const Locale> locales() noexcept {
+    return locale_table;
+}
+bool rtl(Language lang) noexcept {
+    return locale(lang).rtl;
+}
+bool rtl() noexcept {
+    return rtl(current());
+}
+int message_box(HWND owner, LPCWSTR message, LPCWSTR title, UINT flags) {
+    return MessageBoxW(owner, message, title, flags | (rtl() ? MB_RTLREADING | MB_RIGHT : 0));
+}
 std::string_view tag(Preference choice) noexcept {
-    switch (choice) {
-    case Preference::en_us:
-        return "en-US";
-    case Preference::zh_hans:
-        return "zh-Hans";
-    case Preference::zh_hant:
-        return "zh-Hant";
-    default:
-        return "system";
-    }
+    for (const auto& item : locale_table)
+        if (item.preference == choice)
+            return item.tag;
+    return "system";
 }
 Preference parse_preference(std::string_view value) noexcept {
-    const auto matches = [&](std::string_view expected) {
-        if (value.size() != expected.size())
-            return false;
-        auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 'a' - 'A') : ch; };
-        for (size_t i = 0; i < value.size(); ++i)
-            if (lower(value[i]) != lower(expected[i]))
-                return false;
-        return true;
-    };
-    if (matches("en-US"))
-        return Preference::en_us;
-    if (matches("zh-Hans"))
-        return Preference::zh_hans;
-    if (matches("zh-Hant"))
-        return Preference::zh_hant;
+    const auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 'a' - 'A') : ch; };
+    for (const auto& item : locale_table)
+        if (value.size() == item.tag.size() && std::ranges::equal(value, item.tag, {}, lower, lower))
+            return item.preference;
     return Preference::system;
 }
 Language resolve(Preference choice, std::span<const std::wstring_view> preferred) noexcept {
-    switch (choice) {
-    case Preference::en_us:
-        return Language::en_us;
-    case Preference::zh_hans:
-        return Language::zh_hans;
-    case Preference::zh_hant:
-        return Language::zh_hant;
-    default:
-        for (auto value : preferred)
-            if (auto found = match(value))
-                return *found;
-        return Language::en_us;
-    }
+    for (const auto& item : locale_table)
+        if (item.preference == choice)
+            return item.language;
+    for (auto value : preferred)
+        if (auto found = match(value))
+            return *found;
+    return Language::en_us;
 }
 void initialize(Preference choice) {
     ULONG count{}, size{};
@@ -134,30 +141,16 @@ Language current() noexcept {
 const wchar_t* text(Text id, Language selected) noexcept {
     const auto i = static_cast<size_t>(id);
     const auto j = static_cast<size_t>(selected);
-    return i < catalog.size() ? catalog[i][j < 3 ? j : 0] : L"";
+    return i < catalog.size() ? catalog[i][j < locale_table.size() ? j : 0] : L"";
 }
 const wchar_t* text(Text id) noexcept {
     return text(id, current());
 }
 const wchar_t* locale_name(Language value) noexcept {
-    switch (value) {
-    case Language::zh_hans:
-        return L"zh-CN";
-    case Language::zh_hant:
-        return L"zh-TW";
-    default:
-        return L"en-US";
-    }
+    return locale(value).windows_name;
 }
 LANGID resource_language(Language value) noexcept {
-    switch (value) {
-    case Language::zh_hans:
-        return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
-    case Language::zh_hant:
-        return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL);
-    default:
-        return MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
-    }
+    return locale(value).resource;
 }
 INT_PTR dialog(HINSTANCE instance, LPCWSTR name, HWND owner, DLGPROC proc, LPARAM parameter) {
     auto resource = FindResourceExW(instance, RT_DIALOG, name, resource_language(current()));

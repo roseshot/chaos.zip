@@ -105,7 +105,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             create_controls(*s);
             return 0;
         } catch (const std::exception& e) {
-            MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             return -1;
         }
     case WM_SIZE:
@@ -164,7 +164,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             command(*s, LOWORD(wp));
         } catch (const std::exception& e) {
-            MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         }
         return 0;
     case WM_CONTEXTMENU:
@@ -172,7 +172,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             try {
                 context_menu(*s, lp);
             } catch (const std::exception& e) {
-                MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             }
             return 0;
         }
@@ -199,7 +199,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             dropped(*s, std::move(paths));
         } catch (const std::exception& e) {
-            MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+            i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         }
         return 0;
     }
@@ -215,7 +215,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         switch_tab(*s, static_cast<size_t>(index));
                 } catch (const std::exception& e) {
                     sync_tabs(*s);
-                    MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                    i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
                 }
                 return 0;
             }
@@ -231,7 +231,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             try {
                 drag_out(*s, reinterpret_cast<NMLISTVIEW*>(lp)->iItem);
             } catch (const std::exception& e) {
-                MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             }
             return 0;
         }
@@ -281,7 +281,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             try {
                 drain_requests(*s);
             } catch (const std::exception& e) {
-                MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             }
             if (s->openRequests.empty())
                 KillTimer(hwnd, 3);
@@ -294,7 +294,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     rebuild(*s, s->workspace.active().directory, read_edit(hwnd, Search),
                             s->workspace.active().sortColumn, s->workspace.active().descending);
                 } catch (const std::exception& e) {
-                    MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
+                    i18n::message_box(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
                 }
             }
             return 0;
@@ -306,7 +306,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_CLOSE:
         if (!s->closing && !s->openRequests.empty() &&
-            MessageBoxW(hwnd, i18n::text(i18n::Text::close_pending), L"chaos.zip",
+            i18n::message_box(hwnd, i18n::text(i18n::Text::close_pending), L"chaos.zip",
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return 0;
         s->openRequests.clear();
