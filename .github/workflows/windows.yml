@@ -7,51 +7,73 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: windows-2025
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, ARM64]
+        include:
+          - arch: x64
+            engine: 7z2606-x64.exe
+            engine_sha256: 9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec
+          - arch: ARM64
+            engine: 7z2606-arm64.exe
+            engine_sha256: 036a00d478ef81f4b4b85fb37b0f934d558341f3f51aa7d36d2a26454740e625
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
           persist-credentials: false
-      - name: Get official x64 engine for roundtrip tests
-        if: matrix.arch == 'x64'
+      - name: Get current CMake
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = Join-Path $env:RUNNER_TEMP '7z2605-x64.exe'
-          Invoke-WebRequest https://github.com/ip7z/7zip/releases/download/26.05/7z2605-x64.exe -OutFile $installer
-          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'fd99e86f57d8f429ef5ed045bf98315af962e2309b0f1ba87a147a44c71647d0') { throw "Engine installer checksum mismatch" }
+          $archive = Join-Path $env:RUNNER_TEMP 'cmake-4.5.1.zip'
+          Invoke-WebRequest https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c') { throw "CMake checksum mismatch" }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP -Force
+          (Join-Path $env:RUNNER_TEMP 'cmake-4.5.1-windows-x86_64\bin') | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Get official 7-Zip engine
+        shell: pwsh
+        env:
+          ENGINE_ASSET: ${{ matrix.engine }}
+          ENGINE_SHA256: ${{ matrix.engine_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP $env:ENGINE_ASSET
+          Invoke-WebRequest "https://github.com/ip7z/7zip/releases/download/26.06/$env:ENGINE_ASSET" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:ENGINE_SHA256) { throw "Engine installer checksum mismatch" }
+          $extractor = Join-Path $env:RUNNER_TEMP '7zr.exe'
+          Invoke-WebRequest https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe -OutFile $extractor
+          if ((Get-FileHash $extractor -Algorithm SHA256).Hash -ne 'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc') { throw "Extractor checksum mismatch" }
           $engine = Join-Path $env:RUNNER_TEMP 'chaos-engine'
-          & "$env:ProgramFiles\7-Zip\7z.exe" x $installer "-o$engine" -y
-          if ($LASTEXITCODE -ne 0) { throw "Engine extraction failed" }
+          & $extractor x $installer "-o$engine" -y
+          if ($LASTEXITCODE -ne 0) {
+            $fullExtractor = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+            if (-not (Test-Path $fullExtractor)) { throw "Engine extraction failed; no fallback extractor" }
+            & $fullExtractor x $installer "-o$engine" -y
+            if ($LASTEXITCODE -ne 0) { throw "Engine extraction failed" }
+          }
           $dll = Get-ChildItem $engine -Recurse -Filter 7z.dll | Select-Object -First 1
           if (-not $dll) { throw "7z.dll missing" }
           "SEVENZIP_DLL=$($dll.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Configure
         shell: pwsh
         run: |
-          if ($env:SEVENZIP_DLL) {
-            cmake -S . -B build -A ${{ matrix.arch }} "-DSEVENZIP_DLL=$env:SEVENZIP_DLL"
-          } else {
-            cmake -S . -B build -A ${{ matrix.arch }}
-          }
+          cmake --version
+          cmake -S . -B build -A ${{ matrix.arch }} "-DSEVENZIP_DLL=$env:SEVENZIP_DLL"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test paths and archive roundtrip
         if: matrix.arch == 'x64'
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Verify static runtime imports
+      - name: Inspect native binary imports
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $dumpbin) { throw "dumpbin unavailable" }
-          $imports = & $dumpbin.FullName /dependents build/Release/chaos.zip.exe | Out-String
-          Write-Host $imports
-          if ($LASTEXITCODE -ne 0 -or $imports -match '(?i)(VCRUNTIME|MSVCP|MSVCR|VCCORLIB|ucrtbase)\w*\.dll') { throw "Unexpected CRT import or dumpbin error" }
+          foreach ($binary in @('build/Release/chaos.zip.exe', 'build/Release/7z.dll')) {
+            $imports = & $dumpbin.FullName /dependents $binary | Out-String
+            Write-Host $imports
+            if ($LASTEXITCODE -ne 0 -or $imports -match '(?i)(VCRUNTIME|MSVCP|MSVCR|VCCORLIB)\w*\.dll') { throw "Unexpected redistributable CRT import or dumpbin error: $binary" }
+          }

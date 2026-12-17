@@ -9,10 +9,12 @@ operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime
 
 Target Windows 11 25H2 (build 26200) or newer, x64 or ARM64. Use Visual Studio
 with Desktop development with C++, a current Windows SDK, CMake 3.25+ and Git.
-The build fetches SHA-256-pinned official 7-Zip 26.05 source headers unless
+CI uses CMake 4.5.1, the current Windows runner toolchain and checkout v7.0.1.
+CI builds and tests locally on the runner; no Actions artifacts are uploaded or downloaded.
+The build fetches SHA-256-pinned official 7-Zip 26.06 source headers unless
 SEVENZIP_SOURCE_DIR is supplied. Override SEVENZIP_SOURCE_URL and
 SEVENZIP_SOURCE_SHA256 together for another matching official release. Obtain the corresponding official 7z.dll for
-the target architecture from https://github.com/ip7z/7zip/releases/tag/26.05.
+the target architecture from https://github.com/ip7z/7zip/releases/tag/26.06.
 
     cmake -S . -B build -A x64 -DSEVENZIP_DLL=C:/path/to/7z.dll
     cmake --build build --config Release
@@ -60,6 +62,6 @@ Distribute chaos.zip.exe beside the matching official 7z.dll. The engine is
 not checked into this repository. Before distributing the DLL, include the
 official license notices, LGPL and unRAR terms and satisfy corresponding
 source and other applicable obligations. Official source:
-https://github.com/ip7z/7zip/releases/tag/26.05. Preserve the repository LICENSE.
+https://github.com/ip7z/7zip/releases/tag/26.06. Preserve the repository LICENSE.
 
 Build and test on real Windows 11 25H2/26H2 before release.
