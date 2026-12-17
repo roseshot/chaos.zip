@@ -144,7 +144,10 @@ void command(State& s, int id) {
             auto password = operation_password(s.window.hwnd);
             const std::array replacements{Replacement{copy.index, copy.disk}};
             chaoszip::edit(copy.archive, {}, s.task.progress(),
-                           EditOptions{.format = copy.format, .replacements = replacements, .password = password, .expected_revision = &copy.archiveRevision});
+                           EditOptions{.format = copy.format,
+                                       .replacements = replacements,
+                                       .password = password,
+                                       .expected_revision = &copy.archiveRevision});
             load_pending(s, copy.archive, ReadOptions{.password = password, .format = copy.format}, ViewPolicy::retain);
         });
         return;
@@ -201,8 +204,10 @@ void command(State& s, int id) {
                   check_revision(stamp);
                   auto renames = rename_entries(s.workspace.active().entries, row, name);
                   auto password = operation_password(s.window.hwnd);
-                  chaoszip::edit(source, {}, s.task.progress(),
-                                 EditOptions{.format = format, .rename = renames, .password = password, .expected_revision = &stamp});
+                  chaoszip::edit(
+                      source, {}, s.task.progress(),
+                      EditOptions{
+                          .format = format, .rename = renames, .password = password, .expected_revision = &stamp});
                   load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
               });
         return;
@@ -219,8 +224,9 @@ void command(State& s, int id) {
             check_revision(stamp);
             const std::array folders{path};
             auto password = operation_password(s.window.hwnd);
-            chaoszip::edit(source, {}, s.task.progress(),
-                           EditOptions{.format = format, .folders = folders, .password = password, .expected_revision = &stamp});
+            chaoszip::edit(
+                source, {}, s.task.progress(),
+                EditOptions{.format = format, .folders = folders, .password = password, .expected_revision = &stamp});
             load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
         });
         return;
@@ -336,8 +342,10 @@ void command(State& s, int id) {
               [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
                   check_revision(stamp);
                   auto password = operation_password(s.window.hwnd);
-                  chaoszip::edit(source, {}, s.task.progress(),
-                                 EditOptions{.remove = indices, .format = format, .password = password, .expected_revision = &stamp});
+                  chaoszip::edit(
+                      source, {}, s.task.progress(),
+                      EditOptions{
+                          .remove = indices, .format = format, .password = password, .expected_revision = &stamp});
                   load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
               });
     }

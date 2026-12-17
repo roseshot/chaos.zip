@@ -92,8 +92,8 @@ public:
     std::map<fs::path, ArchivePart> parts;
     OpenCallback(Progress& p, PasswordContext& password, const fs::path& path, std::wstring logicalName = {},
                  std::optional<UInt64> logicalSize = {})
-        : p_(p), password_(password), path_(fs::absolute(path).lexically_normal()), logical_name_(std::move(logicalName)),
-          logical_size_(logicalSize) {}
+        : p_(p), password_(password), path_(fs::absolute(path).lexically_normal()),
+          logical_name_(std::move(logicalName)), logical_size_(logicalSize) {}
     HRESULT STDMETHODCALLTYPE GetProperty(PROPID id, PROPVARIANT* value) noexcept override {
         if (!value)
             return E_POINTER;

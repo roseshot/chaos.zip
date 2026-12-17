@@ -250,7 +250,8 @@ void roundtrip() {
         require(locked != INVALID_HANDLE_VALUE);
         bool rolledBack = false;
         try {
-            edit(first, {}, p, EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
+            edit(first, {}, p,
+                 EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
         } catch (...) {
             rolledBack = true;
         }
@@ -271,37 +272,43 @@ void roundtrip() {
                 payload.put(static_cast<char>(random & 255));
             }
         }
-        edit(first, std::array{large}, p, EditOptions{.format = split.format, .rename = rename,
-                                                     .expected_revision = &split.revision});
+        edit(first, std::array{large}, p,
+             EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
         auto grown = inspect(first, p);
         require(grown.entries.size() == 2 && grown.revision.parts.size() > split.revision.parts.size());
         bool stale = false;
         try {
-            edit(first, {}, p, EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
+            edit(first, {}, p,
+                 EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
         } catch (...) {
             stale = true;
         }
         require(stale);
         check_revision(grown.revision);
-        auto largeEntry = std::ranges::find_if(grown.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
+        auto largeEntry =
+            std::ranges::find_if(grown.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
         require(largeEntry != grown.entries.end());
         const std::array replace{Replacement{static_cast<uint32_t>(largeEntry - grown.entries.begin()), input}};
-        edit(first, {}, p, EditOptions{.format = split.format, .replacements = replace, .expected_revision = &grown.revision});
+        edit(first, {}, p,
+             EditOptions{.format = split.format, .replacements = replace, .expected_revision = &grown.revision});
         auto shrunk = inspect(first, p);
         require(shrunk.revision.parts.size() < grown.revision.parts.size());
         for (const auto& part : grown.revision.parts)
-            if (std::ranges::none_of(shrunk.revision.parts, [&](const ArchivePart& item) { return item.path == part.path; }))
+            if (std::ranges::none_of(shrunk.revision.parts,
+                                     [&](const ArchivePart& item) { return item.path == part.path; }))
                 require(!fs::exists(part.path));
         const std::array folders{std::wstring(L"empty")};
         edit(first, {}, p, EditOptions{.format = split.format, .folders = folders});
         auto result = inspect(first, p);
-        auto removeEntry = std::ranges::find_if(result.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
+        auto removeEntry =
+            std::ranges::find_if(result.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
         require(removeEntry != result.entries.end());
         const std::array remove{static_cast<uint32_t>(removeEntry - result.entries.begin())};
         edit(first, {}, p, EditOptions{.remove = remove, .format = split.format});
         auto final = inspect(first, p);
         require(final.entries.size() == 2);
-        require(std::ranges::any_of(final.entries, [](const Entry& item) { return item.directory && item.path == L"empty"; }));
+        require(std::ranges::any_of(final.entries,
+                                    [](const Entry& item) { return item.directory && item.path == L"empty"; }));
         test(first, p, ReadOptions{.format = split.format});
         auto finalOut = root / (std::wstring(L"split-edited-") + format);
         extract(first, finalOut, p);
@@ -312,8 +319,8 @@ void roundtrip() {
         require(std::string(std::istreambuf_iterator<char>(unrelatedData), {}) == "unrelated");
         unrelatedData.close();
         fs::remove(unrelated);
-        const auto one = create(root / (std::wstring(L"one-volume.") + format), std::array{input}, p,
-                                Conflict::fail, CreateOptions{.format = format, .volume_bytes = 65536});
+        const auto one = create(root / (std::wstring(L"one-volume.") + format), std::array{input}, p, Conflict::fail,
+                                CreateOptions{.format = format, .volume_bytes = 65536});
         auto single = inspect(one, p);
         require(single.revision.parts.size() == 1);
         edit(one, std::array{large}, p, EditOptions{.format = format, .expected_revision = &single.revision});
@@ -480,8 +487,10 @@ void roundtrip() {
     // path as a standalone archive; wrong passwords never withdraw any volume.
     for (auto format : {L"7z", L"zip"}) {
         auto target = create(root / (std::wstring(L"secure-split.") + format), std::array{input}, p, Conflict::fail,
-                             CreateOptions{.format = format, .password = password,
-                                           .encrypt_headers = std::wstring_view(format) == L"7z", .volume_bytes = 64});
+                             CreateOptions{.format = format,
+                                           .password = password,
+                                           .encrypt_headers = std::wstring_view(format) == L"7z",
+                                           .volume_bytes = 64});
         auto before = inspect(target, p, read);
         std::vector<std::string> bytes;
         for (const auto& part : before.revision.parts)
@@ -497,8 +506,8 @@ void roundtrip() {
         check_revision(before.revision);
         for (size_t i = 0; i < bytes.size(); ++i)
             require(read_bytes(before.revision.parts[i].path) == bytes[i]);
-        edit(target, std::array{added}, p, EditOptions{.format = format, .password = read.password,
-                                                     .expected_revision = &before.revision});
+        edit(target, std::array{added}, p,
+             EditOptions{.format = format, .password = read.password, .expected_revision = &before.revision});
         auto entries = list(target, p, read);
         require(entries.size() == 2 && std::ranges::all_of(entries, [](const Entry& item) { return item.encrypted; }));
         test(target, p, read);

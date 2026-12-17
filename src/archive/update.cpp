@@ -340,17 +340,18 @@ uint64_t numbered_limit(const fs::path& first, const ArchiveRevision& original) 
             throw std::runtime_error("Archive does not use a consecutive numbered volume set");
     return byName.at(first.wstring())->size;
 }
-void replace_volumes(StagedFile& archive, const fs::path& first, uint64_t limit,
-                     const ArchiveRevision& original, Progress& progress) {
+void replace_volumes(StagedFile& archive, const fs::path& first, uint64_t limit, const ArchiveRevision& original,
+                     Progress& progress) {
     auto base = first;
     base.replace_extension();
     auto parts = stage_volumes(archive, base, limit, progress);
     // Check only paths that could collide or become part of the new/old
     // contiguous set. Unrelated numbered files beyond a gap are left alone.
     auto check_unowned = [&](const fs::path& path) {
-        if (std::ranges::none_of(original.parts, [&](const ArchivePart& part) {
-                return same_name(part.path.wstring(), path.wstring());
-            }) && attributes(path) != INVALID_FILE_ATTRIBUTES)
+        if (std::ranges::none_of(
+                original.parts,
+                [&](const ArchivePart& part) { return same_name(part.path.wstring(), path.wstring()); }) &&
+            attributes(path) != INVALID_FILE_ATTRIBUTES)
             throw std::runtime_error("A numbered volume outside this archive conflicts with the update");
     };
     for (const auto& part : parts)
@@ -399,7 +400,8 @@ void replace_volumes(StagedFile& archive, const fs::path& first, uint64_t limit,
                 restored = false;
         }
         if (!restored)
-            throw std::runtime_error("Volume rollback incomplete; original files retained in the sibling .chaoszip-*.tmp recovery directory");
+            throw std::runtime_error(
+                "Volume rollback incomplete; original files retained in the sibling .chaoszip-*.tmp recovery directory");
         RemoveDirectoryW(backup.c_str());
         throw;
     }

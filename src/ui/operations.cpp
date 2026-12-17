@@ -150,9 +150,12 @@ void add_from(State& s, std::vector<fs::path> files) {
            format = std::move(format)] {
               check_revision(stamp);
               auto password = operation_password(s.window.hwnd);
-              chaoszip::edit(
-                  source, files, s.task.progress(),
-                  EditOptions{.directory = directory, .conflict = conflict, .format = format, .password = password, .expected_revision = &stamp});
+              chaoszip::edit(source, files, s.task.progress(),
+                             EditOptions{.directory = directory,
+                                         .conflict = conflict,
+                                         .format = format,
+                                         .password = password,
+                                         .expected_revision = &stamp});
               load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
           });
 }
