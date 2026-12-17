@@ -33,7 +33,11 @@ int run(HINSTANCE instance, int show) {
     }
     if (FAILED(OleInitialize(nullptr)))
         return 1;
-    struct OleLifetime { ~OleLifetime() { OleUninitialize(); } } ole;
+    struct OleLifetime {
+        ~OleLifetime() {
+            OleUninitialize();
+        }
+    } ole;
     INITCOMMONCONTROLSEX cc{sizeof(cc),
                             ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
     InitCommonControlsEx(&cc);

@@ -7,15 +7,18 @@ namespace chaoszip::model {
 ExportPlan export_plan(std::span<const Entry> entries, std::span<const BrowserRow> rows) {
     ExportPlan plan;
     plan.indices = selected_indices(entries, rows);
-    if (plan.indices.empty()) throw std::invalid_argument("No archive entries selected");
+    if (plan.indices.empty())
+        throw std::invalid_argument("No archive entries selected");
     std::set<fs::path> roots;
     for (auto index : plan.indices) {
-        if (index >= entries.size()) throw std::invalid_argument("Invalid archive selection");
+        if (index >= entries.size())
+            throw std::invalid_argument("Invalid archive selection");
         // Validate the actual engine entry before exposing any path to the Shell.
         (void)safe_relative(archive_path(entries[index].path));
     }
     for (const auto& row : rows) {
-        if (row.index && *row.index >= entries.size()) throw std::invalid_argument("Invalid archive selection");
+        if (row.index && *row.index >= entries.size())
+            throw std::invalid_argument("Invalid archive selection");
         if (!row.directory && (!row.index || entries[*row.index].directory))
             throw std::invalid_argument("Invalid file selection");
         auto root = safe_relative(row.directory ? row.path : archive_path(entries[*row.index].path));
@@ -24,11 +27,16 @@ ExportPlan export_plan(std::span<const Entry> entries, std::span<const BrowserRo
     for (const auto& root : roots) {
         bool covered = false;
         for (auto parent = root.parent_path(); !parent.empty(); parent = parent.parent_path()) {
-            if (roots.contains(parent)) { covered = true; break; }
+            if (roots.contains(parent)) {
+                covered = true;
+                break;
+            }
         }
-        if (!covered) plan.roots.push_back(root);
+        if (!covered)
+            plan.roots.push_back(root);
     }
-    if (plan.roots.empty()) throw std::invalid_argument("No files to transfer");
+    if (plan.roots.empty())
+        throw std::invalid_argument("No files to transfer");
     return plan;
 }
 }
