@@ -104,7 +104,7 @@ struct State {
     ComPtr<ID2D1DCRenderTarget> dcTarget;
     int px(int n)const{return static_cast<int>(std::lround(n*layoutScale*dpi/96.0));}
     float dip(double n)const{return static_cast<float>(n*layoutScale);}
-    float font_dip(unsigned pt)const{return static_cast<float>(pt*(96.0/72.0)*textScale*prefs.scale/100.0);}
+    float font_dip(unsigned pt)const{return static_cast<float>(pt*(96.0/72.0)*textScale*config.appearance.scale/100.0);}
     COLORREF fg()const{return highContrast?GetSysColor(COLOR_WINDOWTEXT):dark?RGB(238,238,238):RGB(28,28,28);}
     COLORREF bg()const{return highContrast?GetSysColor(COLOR_WINDOW):dark?RGB(32,32,32):RGB(243,243,243);}
     COLORREF panel()const{return highContrast?GetSysColor(COLOR_WINDOW):dark?RGB(40,40,40):RGB(255,255,255);}
