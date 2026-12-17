@@ -63,14 +63,15 @@ engine-requested sibling volume files; it refuses traversal and reparse targets.
 Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
 options are not inferred from the presence of ISetProperties.
 It does not yet support updating multi-volume archives, multi-password archive updates,
-shell registration, or full filesystem metadata restoration. Ordinary standalone 7z/ZIP
+or full filesystem metadata restoration. Ordinary standalone 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
 an update succeeds. Existing entries are copied by the engine, not unpacked to disk.
 Passwords are not written to disk; they exist in process memory while in use.
 Selected extraction and removal preserve engine indices across filtering and sorting.
-The UI checks archive size and last-write time before using the opened view; reopen
-if it changes externally. These checks are not a filesystem transaction.
+The UI checks the size and last-write time of each opened physical archive file
+before using the opened view; reopen if it changes externally. These checks are
+not a filesystem transaction.
 Selection is scoped to the displayed page; selecting a directory includes its descendants.
 The UI uses a hierarchical virtual list, native controls, recursive folder search,
 column sorting, and keyboard folder navigation; full Fluent styling,
@@ -162,7 +163,10 @@ Open `.001` uses upstream Split's seekable stream and then probes the inner
 format without writing a merged archive. Explicit Split opens the raw transport.
 Format-specific multi-volume containers are handled only to the extent upstream
 callbacks support them; numbered sets cannot yet be edited in place. The GUI's
-external-change check currently covers the first part, not every sibling volume.
+external-change check covers the primary file and every sibling volume actually
+opened by the selected upstream handler. Archive properties report their combined
+physical size. Unopened siblings (including newly added volumes) are not tracked;
+reopen to discover them. This is not a filesystem transaction.
 7z and ZIP accept optional upstream method strings (e.g. `LZMA2:d=16m` or
 `Deflate`); 7z also exposes solid mode. Blank keeps engine defaults. The engine
 validates codec options; this is not a separate codec or method whitelist.

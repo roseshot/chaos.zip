@@ -20,7 +20,7 @@ struct Transfer {
     std::exception_ptr error;
     shell::Paths files;
 };
-void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const fs::path& source, const Revision& stamp,
+void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const fs::path& source, const ArchiveRevision& stamp,
              const std::wstring& format) {
     if (s.closing || s.task.progress().cancel)
         throw std::runtime_error("Cancelled");
@@ -42,13 +42,13 @@ void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const 
     // No task timer is armed: this is the synchronous OLE data rendering
     // path. The UI thread services sent password messages while waiting.
     s.task.start([&] {
-        check_revision(source, stamp);
+        check_revision(stamp);
         chaoszip::extract(source, transfer.temp->path, s.task.progress(), Conflict::fail,
                           ReadOptions{.password = prompt_for(s.window.hwnd),
                                       .indices = plan.indices,
                                       .format = format,
                                       .restore_metadata = false});
-        check_revision(source, stamp);
+        check_revision(stamp);
         if (s.task.progress().cancel)
             throw std::runtime_error("Cancelled");
         for (const auto& root : plan.roots) {

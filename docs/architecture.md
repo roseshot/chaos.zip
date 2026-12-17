@@ -67,3 +67,9 @@ for each running instance; the config session persists only its language tag.
 Archive/model identifiers, paths, IPC and keyboard bindings remain invariant.
 Tests enumerate the actual executable's dialog languages and check placeholders
 across all messages; the nightly GUI capture verifies localized dialog captions.
+
+Archive listings carry the physical revision of the successful engine session:
+the primary file and sibling streams from the selected handler and optional
+Split transport. The workspace and external-copy records own that same revision;
+existing view checks compare its file sizes and timestamps, and Properties
+reports the combined physical size. No guessed volume sequence is enumerated.

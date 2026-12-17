@@ -101,3 +101,9 @@ Windows preferred-language negotiation, positional format placeholders, localize
 validation errors and independently persisted language preference. Add translations
 and native resource coverage when adding a locale. Keep diagnostic details and all
 machine-readable keys independent of the UI locale. No legacy translation layer.
+
+Multi-volume workspace batch: retain the physical revision of the primary file
+and sibling streams opened by the successful upstream handler (including Split
+transport), use it for existing view consistency checks, and show aggregate
+physical size in Properties. Test joined and raw Split views, changed and missing
+siblings, and standalone archives. Multi-volume rewriting remains open.

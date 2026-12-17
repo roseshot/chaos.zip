@@ -76,9 +76,27 @@ struct CreateOptions {
     std::wstring method{};                  // Upstream method string, including codec parameters.
     std::optional<bool> solid{};
 };
+// Physical files actually opened by the selected handler, including split transport.
+struct ArchivePart {
+    fs::path path;
+    uintmax_t size{};
+    fs::file_time_type modified{};
+    bool operator==(const ArchivePart&) const = default;
+};
+struct ArchiveRevision {
+    std::vector<ArchivePart> parts;
+    [[nodiscard]] uintmax_t size() const noexcept {
+        uintmax_t total = 0;
+        for (const auto& part : parts)
+            total += part.size;
+        return total;
+    }
+    bool operator==(const ArchiveRevision&) const = default;
+};
 struct ArchiveListing {
     std::wstring format;
     std::vector<Entry> entries;
+    ArchiveRevision revision;
 };
 [[nodiscard]] ArchiveListing inspect(const fs::path&, Progress&, const ReadOptions& = {});
 [[nodiscard]] std::vector<Entry> list(const fs::path&, Progress&, const ReadOptions& = {});

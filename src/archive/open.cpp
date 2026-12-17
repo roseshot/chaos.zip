@@ -77,6 +77,9 @@ Entry entry(IInArchive& a, UInt32 i, std::wstring_view defaultName) {
             bool_prop(a, i, kpidEncrypted),
             ticks};
 }
+static ArchivePart snapshot(const fs::path& path) {
+    return {path, fs::file_size(path), fs::last_write_time(path)};
+}
 class OpenCallback final : public Ref<OpenCallback, IArchiveOpenCallback, &IID_IArchiveOpenCallback,
                                       ICryptoGetTextPassword, IArchiveOpenVolumeCallback> {
     Progress& p_;
@@ -86,7 +89,7 @@ class OpenCallback final : public Ref<OpenCallback, IArchiveOpenCallback, &IID_I
     std::optional<UInt64> logical_size_;
 
 public:
-    bool opened_volume = false;
+    std::map<fs::path, ArchivePart> parts;
     OpenCallback(Progress& p, PasswordContext& password, const fs::path& path, std::wstring logicalName = {},
                  std::optional<UInt64> logicalSize = {})
         : p_(p), password_(password), path_(fs::absolute(path)), logical_name_(std::move(logicalName)),
@@ -145,8 +148,12 @@ public:
             }
             if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))
                 return E_ACCESSDENIED;
-            *stream = open_input(volume, &p_);
-            opened_volume = true;
+            ComPtr<IInStream> input;
+            input.Attach(open_input(volume, &p_));
+            // The stream holds a read-only sharing handle while sampling metadata.
+            if (!parts.contains(volume))
+                parts.emplace(volume, snapshot(volume));
+            *stream = input.Detach();
             return S_OK;
         } catch (...) {
             return E_FAIL;
@@ -337,6 +344,7 @@ std::wstring fallback_name(const Handler& handler, const fs::path& path) {
 Session::Session(const fs::path& path, Progress& progress, PasswordContext& password, std::wstring_view requested) {
     progress.begin(Phase::scanning, ProgressUnit::unknown);
     stream.Attach(open_input(path, &progress));
+    primary = snapshot(fs::absolute(path));
     auto available = handlers(lib, false);
     fs::path logicalPath = path;
     // Numeric volume names are a transport hint, not an archive format
@@ -349,7 +357,8 @@ Session::Session(const fs::path& path, Progress& progress, PasswordContext& pass
             if (lib.create(&handler->id, &IID_IInArchive, reinterpret_cast<void**>(outer.GetAddressOf())) == S_OK &&
                 outer) {
                 ComPtr<IArchiveOpenCallback> callback;
-                callback.Attach(new OpenCallback(progress, password, path));
+                auto* volumes = new OpenCallback(progress, password, path);
+                callback.Attach(volumes);
                 if (outer->Open(stream.Get(), nullptr, callback.Get()) == S_OK) {
                     ComPtr<IInArchiveGetStream> getter;
                     ComPtr<ISequentialInStream> sequential;
@@ -361,6 +370,7 @@ Session::Session(const fs::path& path, Progress& progress, PasswordContext& pass
                             S_OK &&
                         joined) {
                         logicalPath.replace_extension();
+                        split_volume_callback = volumes;
                         split_callback = std::move(callback);
                         split_archive = std::move(outer);
                         stream = std::move(joined);
@@ -505,7 +515,20 @@ Session::~Session() {
         split_archive->Close();
 }
 bool Session::has_external_volumes() const noexcept {
-    return split_archive || (volume_callback && volume_callback->opened_volume);
+    return split_archive || (volume_callback && !volume_callback->parts.empty());
+}
+ArchiveRevision Session::revision() const {
+    std::map<fs::path, ArchivePart> parts;
+    parts.emplace(primary.path, primary);
+    for (const auto* callback : {split_volume_callback, volume_callback}) {
+        if (callback)
+            parts.insert(callback->parts.begin(), callback->parts.end());
+    }
+    ArchiveRevision result;
+    result.parts.reserve(parts.size());
+    for (auto& [path, part] : parts)
+        result.parts.push_back(std::move(part));
+    return result;
 }
 }
 namespace chaoszip {
@@ -534,7 +557,7 @@ ArchiveListing inspect(const fs::path& p, Progress& progress, const ReadOptions&
         result.push_back(entry(*s.arc.Get(), i, s.default_name));
         progress.completed = i + 1;
     }
-    return {std::move(s.format_name), std::move(result)};
+    return {std::move(s.format_name), std::move(result), s.revision()};
 }
 std::vector<Entry> list(const fs::path& p, Progress& progress, const ReadOptions& options) {
     return inspect(p, progress, options).entries;

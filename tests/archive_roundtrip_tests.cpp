@@ -2,9 +2,11 @@
 #include "model/browser.hpp"
 #include "model/export.hpp"
 #include "model/quick_archive.hpp"
+#include "model/workspace.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
+#include <chrono>
 #include <fstream>
 #include <print>
 #include <cstdio>
@@ -180,6 +182,22 @@ void roundtrip() {
         require(std::string(std::istreambuf_iterator<char>(data), {}) == "hello chaos");
         auto raw = inspect(first, p, ReadOptions{.format = L"Split"});
         require(raw.format == L"Split" && raw.entries.size() == 1);
+        require(split.revision == raw.revision);
+        require(split.revision.parts.size() >= 2);
+        const auto second = fs::path(base.wstring() + L".002");
+        require(std::ranges::any_of(split.revision.parts, [&](const ArchivePart& part) {
+            return part.path == fs::absolute(second) && part.size == fs::file_size(second);
+        }));
+        uintmax_t totalBytes = 0;
+        size_t partCount = 0;
+        for (const auto& item : fs::directory_iterator(root)) {
+            if (item.path().filename().wstring().starts_with(base.filename().wstring() + L".")) {
+                totalBytes += item.file_size();
+                ++partCount;
+            }
+        }
+        require(split.revision.parts.size() == partCount && split.revision.size() == totalBytes);
+        model::check_revision(split.revision);
         bool collision = false;
         try {
             create(base, std::array{input}, p, Conflict::replace, options);
@@ -197,13 +215,40 @@ void roundtrip() {
         }
         require(editRejected);
         test(first, p, ReadOptions{.format = split.format});
+        // A changed or missing sibling must invalidate the same open view.
+        const auto originalTime = fs::last_write_time(second);
+        fs::last_write_time(second, originalTime - std::chrono::hours(1));
+        bool changed = false;
+        try {
+            model::check_revision(split.revision);
+        } catch (const std::runtime_error&) {
+            changed = true;
+        }
+        require(changed);
+        fs::last_write_time(second, originalTime);
+        model::check_revision(split.revision);
+        const auto moved = fs::path(second.wstring() + L".moved");
+        fs::rename(second, moved);
+        bool missing = false;
+        try {
+            model::check_revision(split.revision);
+        } catch (const std::runtime_error&) {
+            missing = true;
+        }
+        require(missing);
+        fs::rename(moved, second);
+        model::check_revision(split.revision);
+        test(first, p, ReadOptions{.format = split.format});
     }
     create(arc, std::array{input}, p);
     // Detection is driven by content, not the extension.
     auto disguised = root / L"renamed.zip", extensionless = root / L"extensionless";
     fs::copy_file(arc, disguised);
     fs::copy_file(arc, extensionless);
-    require(inspect(disguised, p).format == L"7z");
+    const auto standalone = inspect(disguised, p);
+    require(standalone.format == L"7z" && standalone.revision.parts.size() == 1);
+    require(standalone.revision.size() == fs::file_size(disguised));
+    model::check_revision(standalone.revision);
     require(inspect(extensionless, p).format == L"7z");
     auto decoded = inspect(disguised, p);
     test(disguised, p, ReadOptions{.format = decoded.format});

@@ -55,9 +55,8 @@ void controls(State& s) {
 }
 void load_pending(State& s, const fs::path& path, const ReadOptions& options, ViewPolicy policy,
                   const ParentArchive* parent) {
-    auto stamp = revision(path);
     auto listing = chaoszip::inspect(path, s.task.progress(), options);
-    check_revision(path, stamp);
+    check_revision(listing.revision);
     const bool keep = policy == ViewPolicy::retain && s.workspace.active().current == path;
     auto directory = parent ? parent->directory : keep ? s.workspace.active().directory : std::wstring{};
     auto query = parent ? parent->query : keep ? s.workspace.active().query : std::wstring{};
@@ -77,7 +76,7 @@ void load_pending(State& s, const fs::path& path, const ReadOptions& options, Vi
     s.result.pending = std::move(listing.entries);
     s.result.pendingFormat = std::move(listing.format);
     s.result.pendingPath = path;
-    s.result.pendingRevision = stamp;
+    s.result.pendingRevision = std::move(listing.revision);
     s.result.pendingReady = true;
 }
 void start(State& s, std::wstring text, Job job) {
@@ -211,7 +210,7 @@ void poll_job(State& state) {
                         append_tab(*s);
                 }
                 s->workspace.active().current = std::move(s->result.pendingPath);
-                s->workspace.active().currentRevision = s->result.pendingRevision;
+                s->workspace.active().currentRevision = std::move(s->result.pendingRevision);
                 s->workspace.active().currentFormat = std::move(s->result.pendingFormat);
                 s->workspace.active().entries = std::move(s->result.pending);
             }

@@ -123,7 +123,7 @@ void restore_tab_view(State& s) {
         SetWindowTextW(s.window.status, i18n::text(i18n::Text::welcome));
     else {
         try {
-            check_revision(s.workspace.active().current, s.workspace.active().currentRevision);
+            check_revision(s.workspace.active().currentRevision);
         } catch (...) {
             SetWindowTextW(s.window.status, i18n::text(i18n::Text::archive_changed));
         }

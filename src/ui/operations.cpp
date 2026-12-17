@@ -57,7 +57,7 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
     auto index = *row.index;
     start(s, nested ? i18n::text(i18n::Text::opening_nested) : i18n::text(i18n::Text::preparing_file),
           [&s, source, stamp, format, index, relative = std::move(relative), nested] {
-              check_revision(source, stamp);
+              check_revision(stamp);
               auto temp = temporary_directory();
               const std::array chosen{index};
               chaoszip::extract(source, temp->path, s.task.progress(), Conflict::fail,
@@ -148,7 +148,7 @@ void add_from(State& s, std::vector<fs::path> files) {
     start(s, i18n::text(i18n::Text::updating_archive),
           [&s, source, stamp, directory = std::move(directory), files = std::move(files), conflict,
            format = std::move(format)] {
-              check_revision(source, stamp);
+              check_revision(stamp);
               auto password = operation_password(s.window.hwnd);
               chaoszip::edit(
                   source, files, s.task.progress(),

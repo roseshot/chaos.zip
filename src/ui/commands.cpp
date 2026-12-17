@@ -140,7 +140,7 @@ void command(State& s, int id) {
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
         start(s, i18n::text(i18n::Text::updating_archive), [&s, copy = std::move(copy)] {
-            check_revision(copy.archive, copy.archiveRevision);
+            check_revision(copy.archiveRevision);
             auto password = operation_password(s.window.hwnd);
             const std::array replacements{Replacement{copy.index, copy.disk}};
             chaoszip::edit(copy.archive, {}, s.task.progress(),
@@ -198,7 +198,7 @@ void command(State& s, int id) {
         auto format = s.workspace.active().currentFormat;
         start(s, i18n::text(i18n::Text::updating_archive),
               [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
-                  check_revision(source, stamp);
+                  check_revision(stamp);
                   auto renames = rename_entries(s.workspace.active().entries, row, name);
                   auto password = operation_password(s.window.hwnd);
                   chaoszip::edit(source, {}, s.task.progress(),
@@ -216,7 +216,7 @@ void command(State& s, int id) {
         auto stamp = s.workspace.active().currentRevision;
         auto format = s.workspace.active().currentFormat;
         start(s, i18n::text(i18n::Text::updating_archive), [&s, source, stamp, format, path = std::move(path)] {
-            check_revision(source, stamp);
+            check_revision(stamp);
             const std::array folders{path};
             auto password = operation_password(s.window.hwnd);
             chaoszip::edit(source, {}, s.task.progress(),
@@ -262,7 +262,7 @@ void command(State& s, int id) {
         auto rows = selected_rows(s);
         auto text = i18n::format(
             i18n::Text::archive_properties, s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
-            display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
+            display::size_detail(s.workspace.active().currentRevision.size(), s.settings.values().size_units),
             s.workspace.active().entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
@@ -334,7 +334,7 @@ void command(State& s, int id) {
         auto format = s.workspace.active().currentFormat;
         start(s, i18n::text(i18n::Text::updating_archive),
               [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
-                  check_revision(source, stamp);
+                  check_revision(stamp);
                   auto password = operation_password(s.window.hwnd);
                   chaoszip::edit(source, {}, s.task.progress(),
                                  EditOptions{.remove = indices, .format = format, .password = password});
@@ -381,7 +381,7 @@ void command(State& s, int id) {
         auto conflict = choice == 201 ? Conflict::replace : choice == 203 ? Conflict::rename : Conflict::skip;
         start(s, i18n::text(i18n::Text::extracting),
               [&s, source, stamp, dest, conflict, indices = std::move(indices), format = std::move(format)] {
-                  check_revision(source, stamp);
+                  check_revision(stamp);
                   chaoszip::extract(
                       source, dest, s.task.progress(), conflict,
                       ReadOptions{.password = prompt_for(s.window.hwnd), .indices = indices, .format = format});
@@ -392,7 +392,7 @@ void command(State& s, int id) {
         auto stamp = s.workspace.active().currentRevision;
         auto format = s.workspace.active().currentFormat;
         start(s, i18n::text(i18n::Text::testing_integrity), [&s, path, stamp, format = std::move(format)] {
-            check_revision(path, stamp);
+            check_revision(stamp);
             chaoszip::test(path, s.task.progress(),
                            ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
         });

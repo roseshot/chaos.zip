@@ -4,20 +4,14 @@
 #include <utility>
 
 namespace chaoszip::model {
-struct Revision {
-    uintmax_t size{};
-    fs::file_time_type modified{};
-    auto operator==(const Revision&) const -> bool = default;
-};
-Revision revision(const fs::path&);
-void check_revision(const fs::path&, const Revision&);
+void check_revision(const ArchiveRevision&);
 struct ParentArchive {
     fs::path path;
     std::wstring format, directory, query;
 };
 struct ExternalCopy {
     fs::path archive, disk;
-    Revision archiveRevision;
+    ArchiveRevision archiveRevision;
     uint32_t index{};
     std::wstring entryPath, format;
 };
@@ -42,7 +36,7 @@ struct ArchiveView {
     std::vector<Entry> entries;
     std::vector<BrowserRow> rows;
     std::wstring directory, query, currentFormat;
-    Revision currentRevision{};
+    ArchiveRevision currentRevision{};
     int sortColumn = 0;
     bool descending = false;
     size_t pageStart = 0;

@@ -17,7 +17,7 @@ struct PendingResult {
     int viewSort = 0;
     bool viewDescending = false;
     bool pendingReady = false;
-    model::Revision pendingRevision{};
+    ArchiveRevision pendingRevision{};
     std::wstring pendingFormat;
 };
 struct TransferSample {

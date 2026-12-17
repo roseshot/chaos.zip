@@ -3,12 +3,16 @@
 #include <stdexcept>
 
 namespace chaoszip::model {
-Revision revision(const fs::path& path) {
-    return {fs::file_size(path), fs::last_write_time(path)};
-}
-void check_revision(const fs::path& path, const Revision& expected) {
-    if (revision(path) != expected)
-        throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+void check_revision(const ArchiveRevision& expected) {
+    for (const auto& part : expected.parts) {
+        std::error_code ec;
+        const auto size = fs::file_size(part.path, ec);
+        if (ec || size != part.size)
+            throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+        const auto modified = fs::last_write_time(part.path, ec);
+        if (ec || modified != part.modified)
+            throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+    }
 }
 bool Workspace::select(size_t index) noexcept {
     if (index >= views_.size() || index == active_)

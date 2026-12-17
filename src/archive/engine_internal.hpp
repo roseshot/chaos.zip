@@ -177,6 +177,8 @@ struct Session {
     ComPtr<IInStream> stream;
     ComPtr<IArchiveOpenCallback> open_callback;
     OpenCallback* volume_callback{};
+    OpenCallback* split_volume_callback{};
+    ArchivePart primary;
     ComPtr<IInArchive> arc;
     GUID format{};
     std::wstring default_name = L"content";
@@ -184,6 +186,7 @@ struct Session {
     Session(const fs::path&, Progress&, PasswordContext&, std::wstring_view requested = {});
     ~Session();
     bool has_external_volumes() const noexcept;
+    [[nodiscard]] ArchiveRevision revision() const;
 };
 HRESULT progress_total(Progress&, UInt64) noexcept;
 HRESULT progress_done(Progress&, const UInt64*) noexcept;
