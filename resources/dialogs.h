@@ -1,0 +1,7 @@
+#pragma once
+#define IDD_PASSWORD 301
+#define IDD_CREATE_OPTIONS 302
+#define IDC_PASSWORD 310
+#define IDC_FORMAT 311
+#define IDC_LEVEL 312
+#define IDC_HEADERS 313

@@ -1,8 +1,8 @@
 # chaos.zip
 
 A native Windows 11 archive manager using the official 7-Zip engine directly.
-Initial implementation: open and browse archives, create 7z archives from selected
-files or folders, extract into a user-selected directory, test integrity, and cancel background
+Initial implementation: open and browse archives, create 7z and ZIP archives from selected
+files or folders, choose compression level and encryption, extract selected entries or all into a user-selected directory, test integrity, and cancel background
 operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime.
 
 ## Build
@@ -41,9 +41,11 @@ search. The source and DLL must be from the same official release.
 ## Scope and safety
 
 This is an initial implementation, not a production-hardened archiver. It
-does not yet support password prompts, encrypted headers, multi-volume archives,
-in-place archive updates, configurable compression,
+supports password prompts, 7z header encryption, ZIP AES-256 creation and compression levels.
+It does not yet support multi-volume archives, in-place archive updates, advanced codec settings,
 archive hierarchy navigation, shell registration, or file metadata restoration.
+Passwords are not written to disk; they exist in process memory while in use.
+Selected extraction uses entry indices from the currently opened archive; reopen it if the file changes externally.
 The UI uses a flat virtual list and native controls; full Fluent styling,
 high-contrast fidelity and visible client-area Mica require further work.
 

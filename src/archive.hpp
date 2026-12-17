@@ -5,6 +5,8 @@
 #include <string>
 #include <span>
 #include <vector>
+#include <functional>
+#include <optional>
 
 namespace chaos {
 namespace fs = std::filesystem;
@@ -12,15 +14,30 @@ struct Entry {
     std::wstring path;
     uint64_t size{};
     bool directory{};
+    uint64_t packed{};
+    bool encrypted{};
 };
 struct Progress {
     std::atomic<uint64_t> total{}, completed{};
     std::atomic<bool> cancel{};
 };
-[[nodiscard]] std::vector<Entry> list(const fs::path&, Progress&);
+using PasswordPrompt = std::function<std::optional<std::wstring>()>;
+struct ReadOptions {
+    PasswordPrompt password{};
+    // Empty selection means all entries; explicit indices are sorted and deduplicated.
+    std::span<const uint32_t> indices{};
+};
+enum class Format { seven_zip, zip };
+struct CreateOptions {
+    Format format=Format::seven_zip;
+    unsigned level=5;
+    std::optional<std::wstring> password{};
+    bool encrypt_headers=false;
+};
+[[nodiscard]] std::vector<Entry> list(const fs::path&, Progress&, const ReadOptions& = {});
 enum class Conflict { fail, skip, replace, rename };
-void extract(const fs::path& archive, const fs::path& directory, Progress&, Conflict = Conflict::fail);
-void test(const fs::path&, Progress&);
-void create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail);
+void extract(const fs::path& archive, const fs::path& directory, Progress&, Conflict = Conflict::fail, const ReadOptions& = {});
+void test(const fs::path&, Progress&, const ReadOptions& = {});
+void create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail, const CreateOptions& = {});
 [[nodiscard]] fs::path safe_relative(std::wstring name);
 }

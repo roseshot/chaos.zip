@@ -5,6 +5,8 @@
 #include <wrl/client.h>
 #include <Common/MyInitGuid.h>
 #include <7zip/Archive/IArchive.h>
+#include <7zip/IPassword.h>
+#include <mutex>
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -33,7 +35,7 @@ struct Variant {
     PROPVARIANT v{};
     ~Variant(){ PropVariantClear(&v); }
 };
-template<class D, std::derived_from<IUnknown> I, const GUID* Id> class Ref : public I {
+template<class D, std::derived_from<IUnknown> I, const GUID* Id, class... Extra> class Ref : public I, public Extra... {
     std::atomic<ULONG> refs_{1};
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) noexcept override {
@@ -48,6 +50,12 @@ public:
         }
         if constexpr (std::derived_from<I,ISequentialOutStream>) {
             if(id==IID_ISequentialOutStream) *out=static_cast<ISequentialOutStream*>(this);
+        }
+        if constexpr ((std::same_as<Extra,ICryptoGetTextPassword> || ...)) {
+            if(id==IID_ICryptoGetTextPassword) *out=static_cast<ICryptoGetTextPassword*>(this);
+        }
+        if constexpr ((std::same_as<Extra,ICryptoGetTextPassword2> || ...)) {
+            if(id==IID_ICryptoGetTextPassword2) *out=static_cast<ICryptoGetTextPassword2*>(this);
         }
         if(!*out) return E_NOINTERFACE;
         AddRef(); return S_OK;
@@ -146,12 +154,36 @@ uint64_t size_prop(IInArchive& a,UInt32 i,PROPID id){
 Entry entry(IInArchive& a,UInt32 i){
     auto p=string_prop(a,i,kpidPath);if(p.empty())p=string_prop(a,i,kpidName);
     if(p.empty())p=L"content";
-    return {std::move(p),size_prop(a,i,kpidSize),bool_prop(a,i,kpidIsDir)};
+    return {std::move(p),size_prop(a,i,kpidSize),bool_prop(a,i,kpidIsDir),size_prop(a,i,kpidPackSize),bool_prop(a,i,kpidEncrypted)};
 }
-class OpenCallback final:public Ref<OpenCallback,IArchiveOpenCallback,&IID_IArchiveOpenCallback>{
-    Progress& p_;
+// The supplied password is scoped to one operation, never persisted by the application.
+struct PasswordContext {
+    const PasswordPrompt& prompt;
+    Progress& progress;
+    std::mutex mutex;
+    std::optional<std::wstring> value;
+    bool requested=false;
+    PasswordContext(const PasswordPrompt& p, Progress& job):prompt(p),progress(job){}
+    ~PasswordContext(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
+    HRESULT get(BSTR* out) noexcept {
+        if(!out)return E_POINTER;
+        *out=nullptr;
+        try {
+            std::lock_guard guard(mutex);
+            if(progress.cancel)return E_ABORT;
+            if(!requested){requested=true;if(prompt)value=prompt();}
+            if(!value)return E_ABORT;
+            if(!std::in_range<UINT>(value->size()))return E_INVALIDARG;
+            *out=SysAllocStringLen(value->data(),static_cast<UINT>(value->size()));
+            return *out?S_OK:E_OUTOFMEMORY;
+        } catch(...) {return E_FAIL;}
+    }
+};
+class OpenCallback final:public Ref<OpenCallback,IArchiveOpenCallback,&IID_IArchiveOpenCallback,ICryptoGetTextPassword>{
+    Progress& p_;PasswordContext& password_;
 public:
-    explicit OpenCallback(Progress& p):p_(p){}
+    OpenCallback(Progress& p,PasswordContext& password):p_(p),password_(password){}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override{return password_.get(out);}
     HRESULT STDMETHODCALLTYPE SetTotal(const UInt64*,const UInt64*) noexcept override{return p_.cancel?E_ABORT:S_OK;}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64*,const UInt64*) noexcept override{return p_.cancel?E_ABORT:S_OK;}
 };
@@ -159,9 +191,9 @@ struct Session {
     Library lib;
     ComPtr<IInStream> stream;
     ComPtr<IInArchive> arc;
-    Session(const fs::path& path,Progress& progress){
+    Session(const fs::path& path,Progress& progress,PasswordContext& password){
         stream.Attach(new In(path)); UInt32 count{}; check(lib.count(&count),"Enumerate formats");
-        ComPtr<IArchiveOpenCallback> cb;cb.Attach(new OpenCallback(progress));
+        ComPtr<IArchiveOpenCallback> cb;cb.Attach(new OpenCallback(progress,password));
         for(UInt32 i=0;i<count && !progress.cancel;++i){
             Variant id;
             if(lib.property(i,NArchive::NHandlerPropID::kClassID,&id.v)!=S_OK ||
@@ -174,8 +206,9 @@ struct Session {
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
             if(candidate->Open(stream.Get(),nullptr,cb.Get())==S_OK){arc=std::move(candidate);return;}
             candidate->Close();
+            if(password.requested)throw std::runtime_error(password.value?"Cannot open encrypted archive; check password or archive integrity":"Password required or cancelled");
         }
-        throw std::runtime_error(progress.cancel?"Cancelled":"Unsupported, encrypted-header or damaged archive");
+        throw std::runtime_error(progress.cancel?"Cancelled":"Unsupported or damaged archive");
     }
     ~Session(){if(arc)arc->Close();}
 };
@@ -248,13 +281,14 @@ struct StagedFile {
         temporary.clear();
     }
 };
-class Extract final:public Ref<Extract,IArchiveExtractCallback,&IID_IArchiveExtractCallback>{
+class Extract final:public Ref<Extract,IArchiveExtractCallback,&IID_IArchiveExtractCallback,ICryptoGetTextPassword>{
     IInArchive& arc_;fs::path root_;Progress& p_;bool testing_;
-    Conflict conflict_;
+    Conflict conflict_;PasswordContext& password_;
     std::unique_ptr<StagedFile> active_;
 public:
     bool error=false;
-    Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict){}
+    Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict,PasswordContext& password):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict),password_(password){}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override{return password_.get(out);}
     HRESULT STDMETHODCALLTYPE SetTotal(UInt64 n) noexcept override{return progress_total(p_,n);}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64* n) noexcept override{return progress_done(p_,n);}
     HRESULT STDMETHODCALLTYPE GetStream(UInt32 i,ISequentialOutStream** out,Int32 mode) noexcept override{
@@ -288,10 +322,19 @@ public:
     }
 };
 struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;};
-class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback>{
-    std::span<const Input> files_;Progress& p_;
+class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback,ICryptoGetTextPassword2>{
+    std::span<const Input> files_;Progress& p_;const CreateOptions& options_;
 public:
-    Update(std::span<const Input> f,Progress& p):files_(f),p_(p){}
+    Update(std::span<const Input> f,Progress& p,const CreateOptions& options):files_(f),p_(p),options_(options){}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword2(Int32* defined,BSTR* out) noexcept override{
+        if(!defined || !out)return E_POINTER;
+        *defined=options_.password.has_value();*out=nullptr;
+        if(p_.cancel)return E_ABORT;
+        if(!options_.password)return S_OK;
+        if(!std::in_range<UINT>(options_.password->size()))return E_INVALIDARG;
+        *out=SysAllocStringLen(options_.password->data(),static_cast<UINT>(options_.password->size()));
+        return *out?S_OK:E_OUTOFMEMORY;
+    }
 private:
     // The ABI-facing methods check the index before calling this accessor.
     [[nodiscard]] const Input& item(UInt32 i) const noexcept {
@@ -324,24 +367,34 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{return result==0?S_OK:E_FAIL;}
 };
-void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool testing,Conflict conflict){
-    Session s(path,p);
+void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool testing,Conflict conflict,const ReadOptions& options){
+    PasswordContext password(options.password,p);
+    Session s(path,p,password);
+    std::vector<UInt32> indices;
+    if(!options.indices.empty())indices.assign(options.indices.begin(),options.indices.end());
+    if(!indices.empty()){
+        std::ranges::sort(indices);
+        auto duplicates=std::ranges::unique(indices);indices.erase(duplicates.begin(),duplicates.end());
+        UInt32 count{};check(s.arc->GetNumberOfItems(&count),"Count items");
+        if(indices.back()>=count)throw std::runtime_error("Selected archive entry no longer exists");
+    }
     if(!testing)directory_tree(root);
-    auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict);
+    auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict,password);
     ComPtr<IArchiveExtractCallback> cb;cb.Attach(callback);
-    check(s.arc->Extract(nullptr,static_cast<UInt32>(-1),testing?1:0,cb.Get()),testing?"Test failed":"Extraction failed; partial output may remain");
+    check(s.arc->Extract(indices.empty()?nullptr:indices.data(),indices.empty()?static_cast<UInt32>(-1):static_cast<UInt32>(indices.size()),testing?1:0,cb.Get()),testing?"Test failed":"Extraction failed; partial output may remain");
     if(callback->error)throw std::runtime_error("Archive item failed");
 }
 }
-std::vector<Entry> list(const fs::path& p,Progress& progress){
-    Session s(p,progress);UInt32 n{};check(s.arc->GetNumberOfItems(&n),"Count items");
+std::vector<Entry> list(const fs::path& p,Progress& progress,const ReadOptions& options){
+    PasswordContext password(options.password,progress);
+    Session s(p,progress,password);UInt32 n{};check(s.arc->GetNumberOfItems(&n),"Count items");
     std::vector<Entry> result;result.reserve(n);progress.total=n;
     for(UInt32 i=0;i<n;++i){if(progress.cancel)throw std::runtime_error("Cancelled");result.push_back(entry(*s.arc.Get(),i));progress.completed=i+1;}
     return result;
 }
-void extract(const fs::path& a,const fs::path& root,Progress& p,Conflict conflict){run_extract(a,root,p,false,conflict);}
-void test(const fs::path& a,Progress& p){run_extract(a,{},p,true,Conflict::fail);}
-void create(const fs::path& path,std::span<const fs::path> paths,Progress& progress,Conflict conflict){
+void extract(const fs::path& a,const fs::path& root,Progress& p,Conflict conflict,const ReadOptions& options){run_extract(a,root,p,false,conflict,options);}
+void test(const fs::path& a,Progress& p,const ReadOptions& options){run_extract(a,{},p,true,Conflict::fail,options);}
+void create(const fs::path& path,std::span<const fs::path> paths,Progress& progress,Conflict conflict,const CreateOptions& options){
     if(paths.empty())throw std::runtime_error("Select files or folders");
     auto dest=fs::absolute(path).lexically_normal();
     auto destAttr=attributes(dest);
@@ -382,10 +435,31 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
             }
         }
     }
-    constexpr GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
+    if(options.level>9)throw std::invalid_argument("7-Zip compression level must be 0–9");
+    if(options.encrypt_headers && (options.format!=Format::seven_zip || !options.password))
+        throw std::invalid_argument("Header encryption requires a 7z password");
+    constexpr GUID sevenZip={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
+    constexpr GUID zip={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x01,0,0}};
+    const auto& cls=options.format==Format::zip?zip:sevenZip;
     Library lib;ComPtr<IOutArchive> arc;
-    check(lib.create(&cls,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create 7z writer");
-    ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(files,progress));
+    check(lib.create(&cls,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create archive writer");
+    ComPtr<ISetProperties> props;
+    check(arc->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(props.GetAddressOf())),"Get compression properties");
+    std::array<const wchar_t*,2> propertyNames{L"x",nullptr};
+    std::array<PROPVARIANT,2> values{};
+    values[0].vt=VT_UI4;values[0].ulVal=options.level;
+    UInt32 count=1;
+    Variant encryption;
+    if(options.format==Format::seven_zip){
+        propertyNames[1]=L"he";values[1].vt=VT_BOOL;values[1].boolVal=options.encrypt_headers?VARIANT_TRUE:VARIANT_FALSE;count=2;
+    }else if(options.password){
+        propertyNames[1]=L"em";encryption.v.vt=VT_BSTR;encryption.v.bstrVal=SysAllocString(L"AES256");
+        if(!encryption.v.bstrVal)throw std::bad_alloc();
+        values[1]=encryption.v;count=2;
+    }
+    check(props->SetProperties(propertyNames.data(),values.data(),count),"Set compression properties");
+    props.Reset();
+    ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(files,progress,options));
     StagedFile out(dest);
     check(arc->UpdateItems(out.stream.Get(),static_cast<UInt32>(files.size()),cb.Get()),"Create archive");
     arc.Reset();

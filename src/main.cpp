@@ -1,4 +1,5 @@
 #include "archive.hpp"
+#include "dialogs.h"
 #include <Windows.h>
 #include <CommCtrl.h>
 #include <dwmapi.h>
@@ -73,8 +74,8 @@ void layout(State& s){
     MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin-s.px(144)),s.px(26),TRUE);
     MoveWindow(s.previous,w-margin-s.px(140),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
     MoveWindow(s.next,w-margin-s.px(70),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
-    ListView_SetColumnWidth(s.list,0,std::max(s.px(150),w-2*margin-s.px(230)));
-    ListView_SetColumnWidth(s.list,1,s.px(125));ListView_SetColumnWidth(s.list,2,s.px(95));
+    ListView_SetColumnWidth(s.list,0,std::max(s.px(150),w-2*margin-s.px(420)));
+    ListView_SetColumnWidth(s.list,1,s.px(125));ListView_SetColumnWidth(s.list,2,s.px(75));ListView_SetColumnWidth(s.list,3,s.px(125));ListView_SetColumnWidth(s.list,4,s.px(90));
     if(s.target)s.target->Resize(D2D1::SizeU(std::max(1,w),std::max(1,h)));
     InvalidateRect(s.hwnd,nullptr,FALSE);
 }
@@ -110,9 +111,81 @@ std::vector<fs::path> select_files(HWND hwnd,bool multi,bool folder=false){
     for(DWORD i=0;i<n;++i){ComPtr<IShellItem> item;if(FAILED(a->GetItemAt(i,item.GetAddressOf())))continue;PWSTR p=nullptr;if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&p))){paths.emplace_back(p);CoTaskMemFree(p);}}
     return paths;
 }
-fs::path save_file(HWND hwnd){
+constexpr UINT requestPassword=WM_APP+1;
+std::wstring read_edit(HWND dlg,int id){
+    HWND edit=GetDlgItem(dlg,id);
+    int count=GetWindowTextLengthW(edit);
+    std::wstring value(static_cast<size_t>(count)+1,L'\0');
+    GetWindowTextW(edit,value.data(),count+1);value.resize(count);
+    return value;
+}
+INT_PTR CALLBACK password_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){SetWindowLongPtrW(dlg,DWLP_USER,lp);return TRUE;}
+    if(msg==WM_COMMAND){
+        if(LOWORD(wp)==IDOK){
+            auto* value=reinterpret_cast<std::optional<std::wstring>*>(GetWindowLongPtrW(dlg,DWLP_USER));
+            try{*value=read_edit(dlg,IDC_PASSWORD);}catch(...){EndDialog(dlg,IDCANCEL);return TRUE;}
+            SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDOK);return TRUE;
+        }
+        if(LOWORD(wp)==IDCANCEL){SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDCANCEL);return TRUE;}
+    }return FALSE;
+}
+std::optional<std::wstring> ask_password(HWND owner){
+    std::optional<std::wstring> value;
+    if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PASSWORD),owner,password_dialog,reinterpret_cast<LPARAM>(&value))!=IDOK)
+        return std::nullopt;
+    return value;
+}
+PasswordPrompt prompt_for(HWND owner){
+    return [owner]{
+        std::optional<std::wstring> value;
+        SendMessageW(owner,requestPassword,0,reinterpret_cast<LPARAM>(&value));
+        return value;
+    };
+}
+INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){
+        SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"7z"));
+        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"ZIP"));
+        SendDlgItemMessageW(dlg,IDC_FORMAT,CB_SETCURSEL,0,0);
+        for(unsigned i=0;i<=9;++i){
+            auto label=std::to_wstring(i);SendDlgItemMessageW(dlg,IDC_LEVEL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendDlgItemMessageW(dlg,IDC_LEVEL,CB_SETCURSEL,5,0);return TRUE;
+    }
+    if(msg==WM_COMMAND){
+        if(LOWORD(wp)==IDC_FORMAT && HIWORD(wp)==CBN_SELCHANGE){
+            bool seven=SendDlgItemMessageW(dlg,IDC_FORMAT,CB_GETCURSEL,0,0)==0;
+            EnableWindow(GetDlgItem(dlg,IDC_HEADERS),seven);if(!seven)CheckDlgButton(dlg,IDC_HEADERS,BST_UNCHECKED);return TRUE;
+        }
+        if(LOWORD(wp)==IDOK){
+            auto* opts=reinterpret_cast<CreateOptions*>(GetWindowLongPtrW(dlg,DWLP_USER));
+            try{
+                opts->format=SendDlgItemMessageW(dlg,IDC_FORMAT,CB_GETCURSEL,0,0)==0?Format::seven_zip:Format::zip;
+                opts->level=static_cast<unsigned>(SendDlgItemMessageW(dlg,IDC_LEVEL,CB_GETCURSEL,0,0));
+                auto password=read_edit(dlg,IDC_PASSWORD);
+                opts->encrypt_headers=IsDlgButtonChecked(dlg,IDC_HEADERS)==BST_CHECKED;
+                if(opts->encrypt_headers && password.empty()){
+                    MessageBoxW(dlg,L"Enter a password to encrypt file names.",L"chaos.zip",MB_ICONINFORMATION);return TRUE;
+                }
+                if(!password.empty())opts->password=std::move(password);else opts->password.reset();
+            }catch(...){EndDialog(dlg,IDCANCEL);return TRUE;}
+            SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDOK);return TRUE;
+        }
+        if(LOWORD(wp)==IDCANCEL){SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDCANCEL);return TRUE;}
+    }return FALSE;
+}
+std::optional<CreateOptions> ask_create_options(HWND owner){
+    CreateOptions options;
+    if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_CREATE_OPTIONS),owner,create_dialog,reinterpret_cast<LPARAM>(&options))!=IDOK)return std::nullopt;
+    return options;
+}
+fs::path save_file(HWND hwnd,Format format){
     ComPtr<IFileSaveDialog> d;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return {};
-    COMDLG_FILTERSPEC filter{L"7-Zip archive",L"*.7z"};d->SetFileTypes(1,&filter);d->SetDefaultExtension(L"7z");d->SetFileName(L"archive.7z");
+    const bool zip=format==Format::zip;
+    COMDLG_FILTERSPEC filter{zip?L"ZIP archive":L"7-Zip archive",zip?L"*.zip":L"*.7z"};
+    d->SetFileTypes(1,&filter);d->SetDefaultExtension(zip?L"zip":L"7z");d->SetFileName(zip?L"archive.zip":L"archive.7z");
     if(FAILED(d->Show(hwnd)))return {};
     ComPtr<IShellItem> item;if(FAILED(d->GetResult(item.GetAddressOf())))return {};
     PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};
@@ -147,7 +220,7 @@ void start(State& s,std::wstring text,Job job){
 }
 void open_archive(State& s,fs::path path){
     start(s,L"Reading archive",[&s,path=std::move(path)]{
-        auto data=chaos::list(path,s.progress);s.pending=std::move(data);s.pendingPath=path;
+        auto data=chaos::list(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});s.pending=std::move(data);s.pendingPath=path;
     });
 }
 void command(State& s,int id){
@@ -159,17 +232,46 @@ void command(State& s,int id){
     if(id==Create){
         int choice=MessageBoxW(s.hwnd,L"Select folders? Choose No to select files.",L"Create archive",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(choice==IDCANCEL)return;
-        auto files=select_files(s.hwnd,true,choice==IDYES);if(files.empty())return;auto dest=save_file(s.hwnd);if(dest.empty())return;
+        auto files=select_files(s.hwnd,true,choice==IDYES);if(files.empty())return;
+        auto options=ask_create_options(s.hwnd);if(!options)return;
+        auto dest=save_file(s.hwnd,options->format);if(dest.empty())return;
         auto conflict=Conflict::fail;
         if(fs::exists(dest)){
             if(MessageBoxW(s.hwnd,L"Replace the existing archive after creation succeeds?",L"Create archive",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
             conflict=Conflict::replace;
         }
-        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest),conflict]{
-            chaos::create(dest,files,s.progress,conflict);auto data=chaos::list(dest,s.progress);s.pending=std::move(data);s.pendingPath=dest;
+        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest),conflict,options=std::move(*options)]() mutable {
+            struct Wipe {
+                std::optional<std::wstring>& value;
+                ~Wipe(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
+            } wipe{options.password};
+            chaos::create(dest,files,s.progress,conflict,options);
+            auto data=chaos::list(dest,s.progress,ReadOptions{.password=[&options]{return options.password;}});
+            s.pending=std::move(data);s.pendingPath=dest;
         });
     }
     if(id==Extract && !s.current.empty()){
+        std::vector<uint32_t> indices;
+        for(int item=-1;(item=ListView_GetNextItem(s.list,item,LVNI_SELECTED))!=-1;){
+            auto index=s.pageStart+static_cast<size_t>(item);
+            if(index<s.entries.size())indices.push_back(static_cast<uint32_t>(index));
+        }
+        if(!indices.empty()){
+            int scope=MessageBoxW(s.hwnd,L"Extract selected entries? Choose No to extract the entire archive.",L"Extract archive",MB_YESNOCANCEL|MB_ICONQUESTION);
+            if(scope==IDCANCEL)return;
+            if(scope==IDNO)indices.clear();
+            else {
+                // Match directory descendants by normalized separator and a component boundary.
+                auto normalized=[](std::wstring path){std::ranges::replace(path,L'/',L'\\');while(!path.empty()&&path.back()==L'\\')path.pop_back();return path;};
+                std::vector<std::wstring> folders;
+                for(auto index:indices)if(s.entries[index].directory)folders.push_back(normalized(s.entries[index].path)+L"\\");
+                if(!folders.empty())for(size_t i=0;i<s.entries.size();++i){
+                    auto path=normalized(s.entries[i].path);
+                    if(std::ranges::any_of(folders,[&](const auto& prefix){return path.starts_with(prefix);}))
+                        indices.push_back(static_cast<uint32_t>(i));
+                }
+            }
+        }
         auto dirs=select_files(s.hwnd,false,true);if(dirs.empty())return;
         auto source=s.current;auto dest=dirs.front();
         const TASKDIALOG_BUTTON options[]={{201,L"Replace existing files"},{202,L"Skip existing files"},{203,L"Rename extracted files"}};
@@ -180,15 +282,21 @@ void command(State& s,int id){
         int choice=IDCANCEL;
         if(FAILED(TaskDialogIndirect(&config,&choice,nullptr,nullptr)) || choice==IDCANCEL)return;
         auto conflict=choice==201?Conflict::replace:choice==203?Conflict::rename:Conflict::skip;
-        start(s,L"Extracting",[&s,source,dest,conflict]{chaos::extract(source,dest,s.progress,conflict);});
+        start(s,L"Extracting",[&s,source,dest,conflict,indices=std::move(indices)]{chaos::extract(source,dest,s.progress,conflict,ReadOptions{.password=prompt_for(s.hwnd),.indices=indices});});
     }
-    if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaos::test(path,s.progress);});}
+    if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaos::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});});}
 }
 LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(msg==WM_NCCREATE){s=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);s->hwnd=hwnd;SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(s));}
     if(!s)return DefWindowProcW(hwnd,msg,wp,lp);
     switch(msg){
+    case requestPassword:{
+        auto* value=reinterpret_cast<std::optional<std::wstring>*>(lp);
+        if(value && !s->progress.cancel) *value=ask_password(hwnd);
+        if(value && !*value)s->progress.cancel=true;
+        return 0;
+    }
     case WM_CREATE:{
         s->dpi=GetDpiForWindow(hwnd);
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,s->factory.GetAddressOf());
@@ -197,11 +305,11 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,26,L"en-US",s->title.GetAddressOf());
             s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13,L"en-US",s->subtitle.GetAddressOf());
         }
-        constexpr std::array names{L"Open",L"Create",L"Extract all",L"Test",L"Cancel"};
+        constexpr std::array names{L"Open",L"Create",L"Extract",L"Test",L"Cancel"};
         for(int i=0;i<std::ssize(names);++i){s->buttons[i]=CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open+i)),nullptr,nullptr);}
         s->list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Entries),nullptr,nullptr);
         ListView_SetExtendedListViewStyle(s->list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
-        constexpr std::array cols{L"Archive path",L"Size (bytes)",L"Type"};
+        constexpr std::array cols{L"Archive path",L"Size (bytes)",L"Type",L"Packed (bytes)",L"Encrypted"};
         for(int i=0;i<std::ssize(cols);++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
         s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
         s->previous=CreateWindowW(L"BUTTON",L"Previous",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(PreviousPage),nullptr,nullptr);
@@ -234,7 +342,15 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(h->idFrom==Entries && h->code==LVN_GETDISPINFOW){
             auto* d=reinterpret_cast<NMLVDISPINFOW*>(lp);auto i=d->item.iItem;
             if((d->item.mask&LVIF_TEXT)&&i>=0&&s->pageStart+static_cast<size_t>(i)<s->entries.size()){
-                auto& e=s->entries[s->pageStart+static_cast<size_t>(i)];auto text=d->item.iSubItem==0?e.path:d->item.iSubItem==1?(e.directory?L"":std::to_wstring(e.size)):(e.directory?L"Folder":L"File");
+                auto& e=s->entries[s->pageStart+static_cast<size_t>(i)];
+                std::wstring text;
+                switch(d->item.iSubItem){
+                    case 0:text=e.path;break;
+                    case 1:if(!e.directory)text=std::to_wstring(e.size);break;
+                    case 2:text=e.directory?L"Folder":L"File";break;
+                    case 3:if(!e.directory)text=std::to_wstring(e.packed);break;
+                    case 4:if(e.encrypted)text=L"Yes";break;
+                }
                 if(d->item.pszText&&d->item.cchTextMax>0)lstrcpynW(d->item.pszText,text.c_str(),d->item.cchTextMax);
             }return 0;
         }break;}

@@ -6,6 +6,7 @@
 #include <array>
 #include <format>
 #include <source_location>
+#include <algorithm>
 #include <stdexcept>
 #include <string_view>
 using namespace chaos;
@@ -44,6 +45,28 @@ int main(int argc,char** argv){
             auto treeOut=root/L"tree";
             extract(arc,treeOut,p);
             require(fs::is_directory(treeOut/L"folder"/L"empty") && fs::exists(treeOut/L"folder"/L"child.txt"));
+            auto childIndex=std::ranges::find_if(tree,[](const Entry& e){return e.path.ends_with(L"child.txt");});
+            require(childIndex!=tree.end());
+            const std::array chosen{static_cast<uint32_t>(childIndex-tree.begin())};
+            auto selectedOut=root/L"selected";
+            extract(arc,selectedOut,p,Conflict::fail,ReadOptions{.indices=chosen});
+            require(fs::exists(selectedOut/L"folder"/L"child.txt")&&!fs::exists(selectedOut/L"folder"/L"empty"));
+            const auto password=std::wstring(L"test-password");
+            const ReadOptions read{.password=[&]{return std::optional{password};}};
+            auto encrypted=root/L"encrypted.7z";
+            create(encrypted,std::array{input},p,Conflict::fail,CreateOptions{.password=password,.encrypt_headers=true});
+            require(list(encrypted,p,read).size()==1);
+            bool missing=false;try{(void)list(encrypted,p);}catch(...){missing=true;}require(missing);
+            test(encrypted,p,read);
+            auto decrypted=root/L"decrypted";
+            extract(encrypted,decrypted,p,Conflict::fail,read);
+            require(fs::exists(decrypted/L"hello.txt"));
+            auto zip=root/L"encrypted.zip";
+            create(zip,std::array{input},p,Conflict::fail,CreateOptions{.format=Format::zip,.level=7,.password=password});
+            auto zipped=list(zip,p);
+            require(zipped.size()==1 && zipped.front().encrypted);
+            test(zip,p,read);
+            bool wrong=false;try{test(zip,p,ReadOptions{.password=[]{return std::optional{std::wstring(L"wrong")};}});}catch(...){wrong=true;}require(wrong);
         }
         return 0;
     }catch(const std::exception& e){std::println(stderr,"{}",e.what());return 1;}
