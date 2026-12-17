@@ -172,6 +172,11 @@ void preferences() {
     auto combined = cfg::load(config);
     require(combined.appearance == newAppearance && combined.hotkeys == keys && combined.single_instance &&
             combined.size_units == si);
+    require(first.set_language(i18n::Preference::zh_hant));
+    require(second.toggle_size_units());
+    require(cfg::load(config).language == i18n::Preference::zh_hant);
+    require(cfg::parse(cfg::serialize(cfg::load(config))).language == i18n::Preference::zh_hant);
+    require(cfg::parse("[general]\nlanguage=invalid\n").language == i18n::Preference::system);
     require(!second.toggle_single_instance()); // Read latest disk preference.
     require(!cfg::load(config).single_instance);
     cfg::Session unsaved;

@@ -16,11 +16,11 @@ std::wstring cell_text(const State& s, size_t index, int column) {
     case 1:
         return e && !row.directory ? display::size_text(e->size, s.settings.values().size_units) : L"";
     case 2:
-        return row.directory ? L"Folder" : L"File";
+        return row.directory ? i18n::text(i18n::Text::folder) : i18n::text(i18n::Text::file);
     case 3:
         return e && !row.directory ? display::size_text(e->packed, s.settings.values().size_units) : L"";
     case 4:
-        return e && e->encrypted ? L"Yes" : L"";
+        return e && e->encrypted ? i18n::text(i18n::Text::yes) : L"";
     default:
         return {};
     }
@@ -36,9 +36,9 @@ void update_size_headers(State& s) {
     const bool decimal = s.settings.values().size_units == display::UnitSystem::si;
     LVCOLUMNW column{};
     column.mask = LVCF_TEXT;
-    column.pszText = const_cast<wchar_t*>(decimal ? L"Size (SI)" : L"Size (IEC)");
+    column.pszText = const_cast<wchar_t*>(decimal ? i18n::text(i18n::Text::size_si) : i18n::text(i18n::Text::size_iec));
     ListView_SetColumn(s.window.list, 1, &column);
-    column.pszText = const_cast<wchar_t*>(decimal ? L"Packed (SI)" : L"Packed (IEC)");
+    column.pszText = const_cast<wchar_t*>(decimal ? i18n::text(i18n::Text::packed_si) : i18n::text(i18n::Text::packed_iec));
     ListView_SetColumn(s.window.list, 3, &column);
 }
 void toggle_size_units(State& s) {
@@ -46,7 +46,7 @@ void toggle_size_units(State& s) {
     update_size_headers(s);
     InvalidateRect(s.window.list, nullptr, TRUE);
     if (!saved)
-        SetWindowTextW(s.window.status, L"Size units changed for this session; could not save configuration.");
+        SetWindowTextW(s.window.status, i18n::text(i18n::Text::size_save_failed));
 }
 // Query only synthetic names and attributes, never archive-controlled paths
 // or extracted files. The system owns the shared image list.

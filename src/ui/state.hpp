@@ -38,11 +38,10 @@ struct State {
     PendingResult result;
     TransferSample telemetry;
     bool resetting = false;
-    std::wstring message = L"Open an archive or create a new one.";
+    std::wstring message = i18n::text(i18n::Text::welcome);
     // Destroyed first, before any state captured by the worker.
     model::Task task;
 };
-std::wstring wide(const char*);
 inline constexpr UINT requestPassword = WM_APP + 1;
 inline constexpr UINT textScaleChanged = WM_APP + 2;
 }

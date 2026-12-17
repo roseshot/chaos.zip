@@ -17,6 +17,7 @@ public:
     [[nodiscard]] bool set_appearance(const appearance::Preferences&);
     [[nodiscard]] bool set_hotkeys(const hotkeys::Bindings&);
     [[nodiscard]] bool toggle_size_units();
+    [[nodiscard]] bool set_language(i18n::Preference);
     // Changes the saved preference, not the running instance's routing mode.
     [[nodiscard]] bool toggle_single_instance();
 

@@ -8,7 +8,7 @@
 namespace chaoszip::ui {
 bool apply_appearance(State& s, const ap::Preferences& p) {
     if (!ap::valid(p))
-        throw std::invalid_argument("Font sizes must be 6–72 pt; interface scale 50–300%");
+        throw i18n::Error(i18n::Text::err_font_range);
     const bool saved = s.settings.set_appearance(p);
     update_fonts(s);
     theme(s);
@@ -42,9 +42,9 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 for (const auto& font : names)
                     SendDlgItemMessageW(dlg, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(font.c_str()));
             }
-            for (auto label : {L"System", L"Light", L"Dark"})
+            for (auto label : {i18n::text(i18n::Text::system), i18n::text(i18n::Text::light), i18n::text(i18n::Text::dark)})
                 SendDlgItemMessageW(dlg, IDC_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-            for (auto label : {L"Proportional", L"Tabular numerals", L"Latin + digits monospace"})
+            for (auto label : {i18n::text(i18n::Text::proportional), i18n::text(i18n::Text::tabular_numerals), i18n::text(i18n::Text::mono_latin)})
                 SendDlgItemMessageW(dlg, IDC_MONO_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
             set_appearance_fields(dlg, s->settings.values().appearance);
         } catch (...) {
@@ -72,7 +72,7 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     BOOL ok{};
                     auto value = GetDlgItemInt(dlg, id, &ok, FALSE);
                     if (!ok)
-                        throw std::invalid_argument("Enter a positive integer");
+                        throw i18n::Error(i18n::Text::err_positive);
                     return value;
                 };
                 p.ui_pt = number(IDC_UI_PT);
@@ -86,12 +86,12 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 p.ligatures = IsDlgButtonChecked(dlg, IDC_LIGATURES) == BST_CHECKED;
                 if (!apply_appearance(*s, p))
                     MessageBoxW(
-                        dlg, L"Appearance applied for this session, but the portable settings file could not be saved.",
-                        L"Appearance", MB_ICONWARNING);
+                        dlg, i18n::text(i18n::Text::appearance_save_failed),
+                        i18n::text(i18n::Text::appearance), MB_ICONWARNING);
                 if (LOWORD(wp) == IDOK)
                     EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, wide(e.what()).c_str(), L"Appearance", MB_ICONERROR);
+                MessageBoxW(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::appearance), MB_ICONERROR);
             }
             return TRUE;
         }
@@ -122,14 +122,14 @@ void show_shortcut(HWND dlg, ShortcutDialog& data) {
     SetDlgItemTextW(dlg, IDC_SHORTCUT_CAPTURE, hk::label(chord).c_str());
     SetDlgItemTextW(dlg, IDC_SHORTCUT_SCOPE,
                     hk::commands()[data.selected].list_only
-                        ? L"Scope: archive file list"
-                        : L"Scope: main window (native text editing takes priority)");
-    SetDlgItemTextW(dlg, IDC_SHORTCUT_RECORD, L"Record...");
+                        ? i18n::text(i18n::Text::list_scope)
+                        : i18n::text(i18n::Text::window_scope));
+    SetDlgItemTextW(dlg, IDC_SHORTCUT_RECORD, i18n::text(i18n::Text::record));
 }
 void populate_shortcuts(HWND dlg, ShortcutDialog& data) {
     SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_RESETCONTENT, 0, 0);
     for (const auto& command : hk::commands()) {
-        auto label = std::wstring(command.label) + L"  —  " + hk::label(data.draft[action_index(command.action)]);
+        auto label = std::wstring(i18n::text(command.label)) + L"  —  " + hk::label(data.draft[action_index(command.action)]);
         SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
     }
     SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_SETCURSEL, data.selected, 0);
@@ -155,14 +155,14 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
             hk::Chord chord{static_cast<uint16_t>(wp), held_modifiers()};
             if (!hk::valid(chord)) {
                 SetDlgItemTextW(dlg, IDC_SHORTCUT_SCOPE,
-                                L"This key combination belongs to Windows or cannot be bound.");
+                                i18n::text(i18n::Text::invalid_shortcut));
                 return 0;
             }
             data.recording = false;
             if (auto other = hk::lookup(data.draft, chord); other && action_index(*other) != data.selected) {
-                auto question = std::format(L"{} is assigned to {}. Reassign it here and clear the previous binding?",
-                                            hk::label(chord), hk::commands()[action_index(*other)].label);
-                if (MessageBoxW(dlg, question.c_str(), L"Shortcut conflict",
+                auto question = i18n::format(i18n::Text::shortcut_conflict_question,
+                                            hk::label(chord), i18n::text(hk::commands()[action_index(*other)].label));
+                if (MessageBoxW(dlg, question.c_str(), i18n::text(i18n::Text::shortcut_conflict),
                                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
                     populate_shortcuts(dlg, data);
                     return 0;
@@ -174,7 +174,7 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
             return 0;
         } catch (...) {
             data.recording = false;
-            MessageBoxW(dlg, L"Could not record the shortcut.", L"Keyboard shortcuts", MB_ICONERROR);
+            MessageBoxW(dlg, i18n::text(i18n::Text::shortcut_record_failed), i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONERROR);
             return 0;
         }
     if (data.recording && (message == WM_CHAR || message == WM_SYSCHAR))
@@ -212,7 +212,7 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
         }
         if (id == IDC_SHORTCUT_RECORD) {
             data->recording = true;
-            SetDlgItemTextW(dlg, IDC_SHORTCUT_CAPTURE, L"Press a key or combination...");
+            SetDlgItemTextW(dlg, IDC_SHORTCUT_CAPTURE, i18n::text(i18n::Text::press_key));
             SetFocus(GetDlgItem(dlg, IDC_SHORTCUT_CAPTURE));
             return TRUE;
         }
@@ -231,20 +231,20 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
         if (id == IDOK || id == IDC_SHORTCUT_APPLY) {
             try {
                 if (!hk::valid(data->draft))
-                    throw std::runtime_error("Invalid or duplicate keyboard shortcut");
+                    throw i18n::Error(i18n::Text::err_shortcut);
                 auto& s = data->state;
                 const bool saved = s.settings.set_hotkeys(data->draft);
                 update_shortcut_labels(s, s.window.menu);
                 DrawMenuBar(s.window.hwnd);
                 if (!saved) {
                     MessageBoxW(
-                        dlg, L"Shortcuts applied for this session, but the portable configuration could not be saved.",
-                        L"Keyboard shortcuts", MB_ICONWARNING);
+                        dlg, i18n::text(i18n::Text::shortcuts_save_failed),
+                        i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONWARNING);
                 }
                 if (id == IDOK)
                     EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, wide(e.what()).c_str(), L"Keyboard shortcuts", MB_ICONERROR);
+                MessageBoxW(dlg, i18n::error_text(e).c_str(), i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONERROR);
             }
             return TRUE;
         }
@@ -252,12 +252,12 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
     return FALSE;
 }
 void show_appearance_dialog(State& s) {
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_APPEARANCE), s.window.hwnd, appearance_dialog,
+    i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_APPEARANCE), s.window.hwnd, appearance_dialog,
                     reinterpret_cast<LPARAM>(&s));
 }
 void show_shortcut_dialog(State& s) {
     ShortcutDialog data{s, s.settings.values().hotkeys};
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.window.hwnd, shortcuts_dialog,
+    i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.window.hwnd, shortcuts_dialog,
                     reinterpret_cast<LPARAM>(&data));
 }
 bool dispatch_shortcut(State& s, const MSG& message) {

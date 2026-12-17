@@ -18,6 +18,9 @@ int main(int argc, char** argv) {
             workspace_and_tasks();
             shell_transfer();
             shell_associations();
+            internationalization();
+        } else if (suite == "i18n") {
+            internationalization();
         } else if (suite == "associations") {
             shell_associations();
         } else if (suite == "shell") {

@@ -29,7 +29,7 @@ void prepare(State& s, Transfer& transfer, const model::ExportPlan& plan, const 
     if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER,
                                    IID_PPV_ARGS(dialog.GetAddressOf())))) {
         dialog->SetTitle(L"chaos.zip");
-        dialog->SetLine(1, L"Extracting selected files for drag and drop", FALSE, nullptr);
+        dialog->SetLine(1, i18n::text(i18n::Text::drag_extracting), FALSE, nullptr);
         dialog->StartProgressDialog(s.window.hwnd, nullptr, PROGDLG_NORMAL | PROGDLG_AUTOTIME, nullptr);
     }
     struct StopDialog {
@@ -117,7 +117,7 @@ void drag_out(State& s, int item) {
     KillTimer(s.window.hwnd, 2);
     s.task.progress().reset();
     s.busy = true;
-    SetWindowTextW(s.window.status, L"Drag selected files to Explorer");
+    SetWindowTextW(s.window.status, i18n::text(i18n::Text::drag_hint));
     DWORD effect{};
     hr = shell::drag_copy(data.Get(), &effect, std::move(cancelledDrag));
     *active = false;
@@ -130,12 +130,12 @@ void drag_out(State& s, int item) {
     }
     controls(s);
     if (transfer->error && !cancelled) {
-        SetWindowTextW(s.window.status, L"Drag extraction failed");
+        SetWindowTextW(s.window.status, i18n::text(i18n::Text::drag_failed));
         std::rethrow_exception(transfer->error);
     }
     if (FAILED(hr))
         throw std::runtime_error("Windows could not complete the file drag");
     SetWindowTextW(s.window.status,
-                   hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? L"Files copied" : L"Drag cancelled");
+                   hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? i18n::text(i18n::Text::files_copied) : i18n::text(i18n::Text::drag_cancelled));
 }
 }

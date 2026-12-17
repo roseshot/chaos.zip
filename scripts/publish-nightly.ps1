@@ -55,7 +55,7 @@ Nightly builds are development snapshots, not signed stable releases.
 "@ | Set-Content (Join-Path $package 'README.txt') -Encoding utf8
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -CompressionLevel Optimal
     $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    $names = @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png','shell-integration.png')
+    $names = @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png','shell-integration.png','main-zh-Hans.png','main-zh-Hant.png','appearance-zh-Hans.png','appearance-zh-Hant.png')
     foreach ($name in $names) {
         if (-not (Test-Path (Join-Path $Screenshots $name) -PathType Leaf)) { throw "Missing screenshot: $name" }
     }

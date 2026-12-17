@@ -67,7 +67,7 @@ void load_pending(State& s, const fs::path& path, const ReadOptions& options, Vi
                                                        .descending = s.workspace.active().descending,
                                                        .progress = &s.task.progress()});
     if (s.task.progress().cancel)
-        throw std::runtime_error("Cancelled");
+        throw i18n::Error(i18n::Text::cancelled);
     s.result.pendingRows = std::move(rows);
     s.result.viewDirectory = std::move(directory);
     s.result.viewQuery = std::move(query);
@@ -89,7 +89,7 @@ void start(State& s, std::wstring text, Job job) {
     s.message = std::move(text);
     s.telemetry.sampled = std::chrono::steady_clock::now();
     if (!SetTimer(s.window.hwnd, 1, 100, nullptr))
-        throw std::runtime_error("Cannot schedule archive task");
+        throw i18n::Error(i18n::Text::err_schedule);
     try {
         s.task.start(std::move(job));
     } catch (...) {
@@ -105,7 +105,7 @@ std::wstring eta_text(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0 || seconds > static_cast<double>(INT64_MAX) / 2)
         return L"";
     auto n = static_cast<uint64_t>(seconds);
-    return std::format(L"  ETA ~{}:{:02}:{:02}", n / 3600, (n / 60) % 60, n % 60);
+    return i18n::format(i18n::Text::eta, n / 3600, (n / 60) % 60, n % 60);
 }
 void update_progress(State& s) {
     auto phase = s.task.progress().phase.load();
@@ -132,49 +132,49 @@ void update_progress(State& s) {
         s.telemetry.previousUnit = unit;
         s.telemetry.sampled = now;
     }
-    const wchar_t* label = L"Preparing";
+    const wchar_t* label = i18n::text(i18n::Text::preparing);
     switch (phase) {
     case Phase::scanning:
-        label = L"Detecting archive";
+        label = i18n::text(i18n::Text::detecting);
         break;
     case Phase::collecting:
-        label = L"Collecting files";
+        label = i18n::text(i18n::Text::collecting);
         break;
     case Phase::listing:
-        label = L"Indexing / sorting";
+        label = i18n::text(i18n::Text::indexing);
         break;
     case Phase::coding:
         label = s.message.c_str();
         break;
     case Phase::publishing:
-        label = L"Publishing output";
+        label = i18n::text(i18n::Text::publishing);
         break;
     default:
         break;
     }
-    std::wstring status = s.task.progress().cancel ? L"Cancelling…" : label;
+    std::wstring status = s.task.progress().cancel ? i18n::text(i18n::Text::cancelling) : label;
     double fraction = total ? std::min(1.0, static_cast<double>(done) / static_cast<double>(total)) : 0;
     if (total && unit != ProgressUnit::unknown) {
         status += std::format(L"  {:.1f}%", 100 * fraction);
         if (unit == ProgressUnit::items)
-            status += std::format(L"  {}/{} items", done, total);
+            status += i18n::format(i18n::Text::items_total, done, total);
         if (s.telemetry.workRate > 0 && done < total && phase == s.telemetry.previousPhase &&
             unit == s.telemetry.previousUnit)
             status += eta_text(static_cast<double>(total - done) / s.telemetry.workRate);
     } else if (unit == ProgressUnit::items)
-        status += std::format(L"  {} items", done);
+        status += i18n::format(i18n::Text::items_count, done);
     SendMessageW(s.window.meter, PBM_SETPOS, static_cast<WPARAM>(1000 * fraction), 0);
     SetWindowTextW(s.window.status, status.c_str());
     auto free = s.task.progress().free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.settings.values().size_units),
+    auto info = i18n::format(i18n::Text::transfer, display::size_text(read, s.settings.values().size_units),
                             display::rate_text(s.telemetry.readRate, s.settings.values().size_units),
                             display::size_text(written, s.settings.values().size_units),
                             display::rate_text(s.telemetry.writeRate, s.settings.values().size_units));
     if (free != Progress::unknown_space)
-        info += L"  •  Free " + display::size_text(free, s.settings.values().size_units);
+        info += i18n::text(i18n::Text::free_prefix) + display::size_text(free, s.settings.values().size_units);
     if (resources.total_memory)
-        info += L"  •  RAM available " + display::size_text(resources.available_memory, s.settings.values().size_units);
+        info += i18n::text(i18n::Text::ram_prefix) + display::size_text(resources.available_memory, s.settings.values().size_units);
     SetWindowTextW(s.window.metrics, info.c_str());
 }
 // All open requests are processed by the UI thread, not the WM_COPYDATA
@@ -218,7 +218,7 @@ void poll_job(State& state) {
                 publish_view(*s);
             else
                 SetWindowTextW(s->window.status, s->result.completionMessage.empty()
-                                                     ? L"Completed"
+                                                     ? i18n::text(i18n::Text::completed)
                                                      : s->result.completionMessage.c_str());
             if (s->result.pendingReady)
                 sync_tabs(*s);
@@ -227,8 +227,8 @@ void poll_job(State& state) {
                 if (marked ||
                     MessageBoxW(
                         hwnd,
-                        L"The temporary file could not be marked with Windows Internet-zone information. Open anyway?",
-                        L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                        i18n::text(i18n::Text::zone_warning),
+                        i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
                     SHELLEXECUTEINFOW launch{};
                     launch.cbSize = sizeof(launch);
                     launch.hwnd = hwnd;
@@ -236,17 +236,17 @@ void poll_job(State& state) {
                     launch.lpFile = s->result.pendingExternal.c_str();
                     launch.nShow = SW_SHOWNORMAL;
                     if (ShellExecuteExW(&launch)) {
-                        auto message = L"Temporary copy retained at " + s->result.pendingTemp->path.wstring();
+                        auto message = i18n::text(i18n::Text::temp_retained) + s->result.pendingTemp->path.wstring();
                         s->result.pendingTemp->path.clear();
                         if (s->result.pendingExternalCopy)
                             s->workspace.active().externalCopy = std::move(s->result.pendingExternalCopy);
                         SetWindowTextW(s->window.status, message.c_str());
                     } else
-                        MessageBoxW(hwnd, L"Windows could not open the extracted file.", L"chaos.zip", MB_ICONERROR);
+                        MessageBoxW(hwnd, i18n::text(i18n::Text::external_open_failed), L"chaos.zip", MB_ICONERROR);
                 }
             }
             if (auto warnings = s->task.progress().metadata_warnings.load(); warnings) {
-                auto msg = std::format(L"Completed with {} metadata restoration warnings.", warnings);
+                auto msg = i18n::format(i18n::Text::metadata_warning, warnings);
                 SetWindowTextW(s->window.status, msg.c_str());
             }
             s->result.pendingTemp.reset();
@@ -261,14 +261,14 @@ void poll_job(State& state) {
             s->resetting = true;
             SetWindowTextW(s->window.search, s->workspace.active().query.c_str());
             s->resetting = false;
-            SetWindowTextW(s->window.status, s->task.progress().cancel ? L"Cancelled" : L"Operation failed");
+            SetWindowTextW(s->window.status, s->task.progress().cancel ? i18n::text(i18n::Text::cancelled) : i18n::text(i18n::Text::operation_failed));
             if (!s->task.progress().cancel) {
                 try {
                     std::rethrow_exception(error);
                 } catch (const std::exception& e) {
-                    MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+                    MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
                 } catch (...) {
-                    MessageBoxW(hwnd, L"Unknown error", L"chaos.zip", MB_ICONERROR);
+                    MessageBoxW(hwnd, i18n::text(i18n::Text::unknown_error), L"chaos.zip", MB_ICONERROR);
                 }
             }
         }

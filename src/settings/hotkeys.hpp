@@ -1,4 +1,5 @@
 #pragma once
+#include "i18n/i18n.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -51,7 +52,7 @@ struct Chord {
 struct Command {
     Action action;
     std::string_view id;
-    std::wstring_view label;
+    i18n::Text label;
     Chord initial;
     bool list_only = false;
 };

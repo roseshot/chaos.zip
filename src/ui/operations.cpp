@@ -12,7 +12,7 @@ void open_archive(State& s, fs::path path, std::wstring format) {
         inst::launch(s.executable, inst::Request{std::move(format), {fs::absolute(path)}});
         return;
     }
-    start(s, L"Reading archive", [&s, path = std::move(path), format = std::move(format)] {
+    start(s, i18n::text(i18n::Text::reading_archive), [&s, path = std::move(path), format = std::move(format)] {
         load_pending(s, path, ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
         s.result.transition = PendingResult::Transition::normal;
     });
@@ -20,14 +20,14 @@ void open_archive(State& s, fs::path path, std::wstring format) {
 std::unique_ptr<TemporaryDirectory> temporary_directory() {
     GUID id{};
     if (FAILED(CoCreateGuid(&id)))
-        throw std::runtime_error("Cannot generate temporary directory name");
+        throw i18n::Error(i18n::Text::err_temp_id);
     wchar_t name[40]{};
     if (!StringFromGUID2(id, name, 40))
-        throw std::runtime_error("Cannot name temporary directory");
+        throw i18n::Error(i18n::Text::err_temp_name);
     auto path = fs::temp_directory_path() / (std::wstring(L"chaoszip-") + name);
     auto result = std::make_unique<TemporaryDirectory>(fs::path{});
     if (!CreateDirectoryW(path.c_str(), nullptr))
-        throw std::runtime_error("Cannot create temporary directory");
+        throw i18n::Error(i18n::Text::err_temp_create);
     result->path = std::move(path);
     return result;
 }
@@ -50,15 +50,15 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
     if (!nested &&
         MessageBoxW(
             s.window.hwnd,
-            L"Open a temporary copy using the Windows associated application? Files from an untrusted archive may be unsafe. Changes are saved to the archive only by an explicit Write back command.",
-            L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+            i18n::text(i18n::Text::external_open_question),
+            i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
     auto relative = safe_relative(s.workspace.active().entries[*row.index].path);
     auto source = s.workspace.active().current;
     auto stamp = s.workspace.active().currentRevision;
     auto format = s.workspace.active().currentFormat;
     auto index = *row.index;
-    start(s, nested ? L"Opening nested archive" : L"Preparing file",
+    start(s, nested ? i18n::text(i18n::Text::opening_nested) : i18n::text(i18n::Text::preparing_file),
           [&s, source, stamp, format, index, relative = std::move(relative), nested] {
               check_revision(source, stamp);
               auto temp = temporary_directory();
@@ -70,9 +70,9 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
                                             .restore_metadata = false});
               auto file = temp->path / relative;
               if (!fs::is_regular_file(file))
-                  throw std::runtime_error("Archive entry did not produce a regular file");
+                  throw i18n::Error(i18n::Text::err_not_regular);
               if (s.task.progress().cancel)
-                  throw std::runtime_error("Cancelled");
+                  throw i18n::Error(i18n::Text::cancelled);
               if (nested) {
                   load_pending(s, file, ReadOptions{.password = prompt_for(s.window.hwnd)});
                   s.result.transition = PendingResult::Transition::nested;
@@ -89,7 +89,7 @@ void open_parent(State& s) {
     if (s.busy || s.workspace.active().parents.empty())
         return;
     auto parent = s.workspace.active().parents.back();
-    start(s, L"Returning to parent archive", [&s, parent = std::move(parent)] {
+    start(s, i18n::text(i18n::Text::return_parent), [&s, parent = std::move(parent)] {
         load_pending(s, parent.path, ReadOptions{.password = prompt_for(s.window.hwnd), .format = parent.format},
                      ViewPolicy::reset, &parent);
         s.result.transition = PendingResult::Transition::parent;
@@ -107,16 +107,16 @@ void create_from(State& s, std::vector<fs::path> files) {
     auto conflict = Conflict::fail;
     if (fs::exists(dest)) {
         if (options->options.volume_bytes) {
-            MessageBoxW(s.window.hwnd, L"Choose an unused base name for numbered volumes.", L"Create archive",
+            MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::unused_volume), i18n::text(i18n::Text::create_archive),
                         MB_ICONINFORMATION);
             return;
         }
-        if (MessageBoxW(s.window.hwnd, L"Replace the existing archive after creation succeeds?", L"Create archive",
+        if (MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::replace_archive), i18n::text(i18n::Text::create_archive),
                         MB_YESNO | MB_ICONQUESTION) != IDYES)
             return;
         conflict = Conflict::replace;
     }
-    start(s, L"Creating archive",
+    start(s, i18n::text(i18n::Text::creating_archive),
           [&s, files = std::move(files), dest = std::move(dest), conflict,
            options = std::move(options->options)]() mutable {
               struct Wipe {
@@ -140,8 +140,8 @@ void add_from(State& s, std::vector<fs::path> files) {
     if (s.busy || s.workspace.active().current.empty() || files.empty() || !s.workspace.active().parents.empty())
         return;
     int replace =
-        MessageBoxW(s.window.hwnd, L"Replace existing files with the same archive path? Choose No to skip conflicts.",
-                    L"Add to archive", MB_YESNOCANCEL | MB_ICONQUESTION);
+        MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::add_conflict),
+                    i18n::text(i18n::Text::add_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
     if (replace == IDCANCEL)
         return;
     auto source = s.workspace.active().current;
@@ -149,7 +149,7 @@ void add_from(State& s, std::vector<fs::path> files) {
     auto directory = s.workspace.active().directory;
     auto format = s.workspace.active().currentFormat;
     auto conflict = replace == IDYES ? Conflict::replace : Conflict::skip;
-    start(s, L"Updating archive",
+    start(s, i18n::text(i18n::Text::updating_archive),
           [&s, source, stamp, directory = std::move(directory), files = std::move(files), conflict,
            format = std::move(format)] {
               check_revision(source, stamp);
@@ -165,12 +165,12 @@ void dropped(State& s, std::vector<fs::path> paths) {
         return;
     const bool singleFile = paths.size() == 1 && fs::is_regular_file(paths.front());
     if (singleFile && s.workspace.active().current.empty()) {
-        const TASKDIALOG_BUTTON buttons[] = {{401, L"Open as archive"}, {402, L"Create a new archive"}};
+        const TASKDIALOG_BUTTON buttons[] = {{401, i18n::text(i18n::Text::open_as_archive)}, {402, i18n::text(i18n::Text::create_new_archive)}};
         TASKDIALOGCONFIG cfg{};
         cfg.cbSize = sizeof(cfg);
         cfg.hwndParent = s.window.hwnd;
         cfg.pszWindowTitle = L"chaos.zip";
-        cfg.pszMainInstruction = L"Open or compress the dropped file?";
+        cfg.pszMainInstruction = i18n::text(i18n::Text::drop_question);
         cfg.pButtons = buttons;
         cfg.cButtons = 2;
         cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;
@@ -190,15 +190,15 @@ void dropped(State& s, std::vector<fs::path> paths) {
     }
     std::vector<TASKDIALOG_BUTTON> buttons;
     if (singleFile)
-        buttons.push_back({401, L"Open as archive"});
-    buttons.push_back({402, L"Create a new archive"});
+        buttons.push_back({401, i18n::text(i18n::Text::open_as_archive)});
+    buttons.push_back({402, i18n::text(i18n::Text::create_new_archive)});
     if (s.workspace.active().parents.empty())
-        buttons.push_back({403, L"Add to current archive"});
+        buttons.push_back({403, i18n::text(i18n::Text::add_current)});
     TASKDIALOGCONFIG cfg{};
     cfg.cbSize = sizeof(cfg);
     cfg.hwndParent = s.window.hwnd;
     cfg.pszWindowTitle = L"chaos.zip";
-    cfg.pszMainInstruction = L"What should happen to the dropped files?";
+    cfg.pszMainInstruction = i18n::text(i18n::Text::drop_multiple_question);
     cfg.pButtons = buttons.data();
     cfg.cButtons = static_cast<UINT>(buttons.size());
     cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;

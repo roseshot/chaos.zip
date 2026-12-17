@@ -44,7 +44,8 @@ enum {
     PreviousTab,
     RevealArchive,
     SingleInstance,
-    ShellSettings
+    ShellSettings,
+    LanguageSystem, LanguageEnglish, LanguageSimplified, LanguageTraditional
 };
 inline constexpr std::array<int, hk::count> shortcutCommands{
     Open,         Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,
@@ -59,6 +60,7 @@ struct State;
 bool dispatch_shortcut(State&, const MSG&);
 void command(State&, int);
 HMENU make_menu();
+void update_language_check(HMENU, i18n::Preference);
 void context_menu(State&, LPARAM);
 std::wstring menu_label(const State&, int, std::wstring);
 void update_shortcut_labels(State&, HMENU);

@@ -58,3 +58,12 @@ Explorer quick actions use a separate explicit startup request (platform/shell_r
 model/quick_archive for non-overwriting output selection and engine invocation, and
 ui/quick_actions for the existing worker/progress/password flow. Quick jobs do not
 travel through the file-open IPC channel.
+
+Internationalization: `src/i18n` owns stable typed message IDs, positional
+format arguments, language negotiation, localized validation errors and native
+dialog selection. `resources/dialogs.rcinc` is one shared dialog layout compiled
+with three locale-specific resource catalogs. The selected UI language is fixed
+for each running instance; the config session persists only its language tag.
+Archive/model identifiers, paths, IPC and keyboard bindings remain invariant.
+Tests enumerate the actual executable's dialog languages and check placeholders
+across all messages; the nightly GUI capture verifies localized dialog captions.

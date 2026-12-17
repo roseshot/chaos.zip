@@ -1,3 +1,4 @@
+#include "i18n/i18n.hpp"
 #include "platform/associations.hpp"
 #include "platform/instance.hpp"
 #include "platform/shell_request.hpp"
@@ -180,21 +181,21 @@ void register_types(const std::filesystem::path& executable, std::span<const std
     auto action_command = [&](QuickAction action) {
         return instance::quote(executable.native()) + L" " + std::wstring(argument(action)) + L" \"%1\"";
     };
-    put(root, appKey, nullptr, L"chaos.zip archive");
+    put(root, appKey, nullptr, i18n::text(i18n::Text::shell_archive));
     put(root, std::wstring(appKey) + L"\\DefaultIcon", nullptr, icon);
     put(root, std::wstring(appKey) + L"\\shell", nullptr, L"open");
     put(root, std::wstring(appKey) + L"\\shell\\open\\command", nullptr, command);
     put(root, capabilities, L"ApplicationName", appName);
-    put(root, capabilities, L"ApplicationDescription", L"Native portable archive manager");
+    put(root, capabilities, L"ApplicationDescription", i18n::text(i18n::Text::shell_description));
     put(root, capabilities, L"ApplicationIcon", icon);
     for (const auto& ext : selected) {
         put(root, associations, ext.c_str(), progId);
         // OpenWithProgids accepts an empty REG_SZ or REG_NONE value.
         put(root, open_with(ext), progId, L"");
-        write_verb(root, verb(ext), L"Open with chaos.zip", icon, command);
-        write_verb(root, verb(ext, L"chaoszip.ExtractHere"), L"chaos.zip - Extract here", icon,
+        write_verb(root, verb(ext), i18n::text(i18n::Text::shell_open), icon, command);
+        write_verb(root, verb(ext, L"chaoszip.ExtractHere"), i18n::text(i18n::Text::shell_extract_here), icon,
                    action_command(QuickAction::extract_here));
-        write_verb(root, verb(ext, L"chaoszip.ExtractFolder"), L"chaos.zip - Extract to folder", icon,
+        write_verb(root, verb(ext, L"chaoszip.ExtractFolder"), i18n::text(i18n::Text::shell_extract_folder), icon,
                    action_command(QuickAction::extract_folder));
     }
     for (const auto& ext : previous.extensions)
@@ -202,9 +203,9 @@ void register_types(const std::filesystem::path& executable, std::span<const std
             remove_extension(root, ext);
     if (quick_compress) {
         for (auto type : {L"*", L"Directory"}) {
-            write_verb(root, compress_verb(type, L"chaoszip.Compress7z"), L"chaos.zip - Compress to 7z", icon,
+            write_verb(root, compress_verb(type, L"chaoszip.Compress7z"), i18n::text(i18n::Text::shell_compress_7z), icon,
                        action_command(QuickAction::compress_7z));
-            write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), L"chaos.zip - Compress to ZIP", icon,
+            write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), i18n::text(i18n::Text::shell_compress_zip), icon,
                        action_command(QuickAction::compress_zip));
         }
     } else

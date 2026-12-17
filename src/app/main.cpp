@@ -23,8 +23,9 @@ bool supported() {
 int run(HINSTANCE instance, int show) {
     // Configure protection before loading the archive engine or opening user files.
     (void)chaoszip::security::harden_process();
+    i18n::initialize(i18n::Preference::system);
     if (!supported()) {
-        MessageBoxW(nullptr, L"Windows 11 25H2 (build 26200) or newer is required.", L"chaos.zip", MB_ICONERROR);
+        MessageBoxW(nullptr, i18n::text(i18n::Text::unsupported_os), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
     try {
@@ -52,9 +53,11 @@ int run(HINSTANCE instance, int show) {
             s.settings.open(s.executable.parent_path() / cfg::filename);
         }
     } catch (const std::exception& e) {
-        MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        MessageBoxW(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
+    i18n::initialize(s.settings.values().language);
+    s.message = i18n::text(i18n::Text::welcome);
     inst::Request request;
     std::optional<shell::QuickRequest> quick;
     try {
@@ -70,7 +73,7 @@ int run(HINSTANCE instance, int show) {
                 return 0;
         }
     } catch (const std::exception& e) {
-        MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        MessageBoxW(nullptr, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
     WNDCLASSEXW wc{sizeof(wc)};
@@ -94,7 +97,7 @@ int run(HINSTANCE instance, int show) {
         if (s.coordinator)
             s.coordinator->publish(hwnd);
     } catch (const std::exception& e) {
-        MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         DestroyWindow(hwnd);
         return 1;
     }
@@ -111,19 +114,19 @@ int run(HINSTANCE instance, int show) {
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
     if (s.settings.load_failed())
-        MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
-                    L"chaos.zip configuration", MB_ICONWARNING);
+        MessageBoxW(hwnd, i18n::text(i18n::Text::config_load_failed),
+                    i18n::text(i18n::Text::config_title), MB_ICONWARNING);
     if (quick) {
         try {
             start_quick_action(s, std::move(*quick));
         } catch (const std::exception& e) {
-            MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+            MessageBoxW(hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
         }
     }
     if (!request.paths.empty()) {
         s.openRequests.push_back(std::move(request));
         if (!SetTimer(hwnd, 3, 150, nullptr)) {
-            MessageBoxW(hwnd, L"Cannot queue archive open request.", L"chaos.zip", MB_ICONERROR);
+            MessageBoxW(hwnd, i18n::text(i18n::Text::queue_failed), L"chaos.zip", MB_ICONERROR);
             DestroyWindow(hwnd);
             return 1;
         }

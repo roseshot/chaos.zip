@@ -64,11 +64,11 @@ INT_PTR CALLBACK name_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 auto name = read_edit(dlg, IDC_ENTRY_NAME);
                 auto part = safe_relative(name);
                 if (part.has_parent_path())
-                    throw std::invalid_argument("Enter a single name, not a path");
+                    throw i18n::Error(i18n::Text::err_single_name);
                 state->value = std::move(name);
                 EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, wide(e.what()).c_str(), L"chaos.zip", MB_ICONINFORMATION);
+                MessageBoxW(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
             }
             return TRUE;
         }
@@ -81,7 +81,7 @@ INT_PTR CALLBACK name_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 }
 std::optional<std::wstring> ask_name(HWND owner, std::wstring title, std::wstring value) {
     NameDialog state{std::move(title), std::move(value)};
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_ENTRY_NAME), owner, name_dialog,
+    if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_ENTRY_NAME), owner, name_dialog,
                         reinterpret_cast<LPARAM>(&state)) != IDOK)
         return std::nullopt;
     return std::move(state.value);
@@ -114,7 +114,7 @@ INT_PTR CALLBACK password_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 }
 std::optional<std::wstring> ask_password(HWND owner) {
     std::optional<std::wstring> value;
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PASSWORD), owner, password_dialog,
+    if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PASSWORD), owner, password_dialog,
                         reinterpret_cast<LPARAM>(&value)) != IDOK)
         return std::nullopt;
     return value;
@@ -180,11 +180,11 @@ std::optional<uint64_t> optional_number(HWND dlg, int id) {
     if (value.empty())
         return std::nullopt;
     if (!std::ranges::all_of(value, [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
-        throw std::invalid_argument("Enter a positive integer or leave blank for engine default");
+        throw i18n::Error(i18n::Text::err_positive_default);
     size_t end = 0;
     auto number = std::stoull(value, &end);
     if (!number || end != value.size())
-        throw std::invalid_argument("Enter a positive integer or leave blank");
+        throw i18n::Error(i18n::Text::err_positive_blank);
     return number;
 }
 std::optional<uint64_t> volume_size(HWND dlg) {
@@ -193,7 +193,7 @@ std::optional<uint64_t> volume_size(HWND dlg) {
         return std::nullopt;
     const auto end = text.find_first_not_of(L"0123456789");
     if (end == 0)
-        throw std::invalid_argument("Enter a positive volume size, e.g. 64MiB");
+        throw i18n::Error(i18n::Text::err_volume);
     auto number = std::stoull(text.substr(0, end));
     auto suffix = end == std::wstring::npos ? std::wstring{} : text.substr(end);
     std::ranges::transform(suffix, suffix.begin(), [](wchar_t c) {
@@ -209,9 +209,9 @@ std::optional<uint64_t> volume_size(HWND dlg) {
     else if (suffix == L"tib")
         multiplier = 1ull << 40;
     else if (!suffix.empty() && suffix != L"b")
-        throw std::invalid_argument("Use bytes, KiB, MiB, GiB or TiB");
+        throw i18n::Error(i18n::Text::err_volume_units);
     if (!number || number > UINT64_MAX / multiplier)
-        throw std::out_of_range("Volume size must be positive and fit 64 bits");
+        throw i18n::Error(i18n::Text::err_volume_range);
     return number * multiplier;
 }
 INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -230,19 +230,19 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SendDlgItemMessageW(dlg, IDC_FORMAT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendDlgItemMessageW(dlg, IDC_FORMAT, CB_SETCURSEL, preferred, 0);
-        SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Engine default"));
+        SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(i18n::text(i18n::Text::engine_default)));
         for (unsigned i = 0; i <= 9; ++i) {
             auto label = std::to_wstring(i);
             SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
-        for (auto label : {L"Engine default", L"Non-solid", L"Solid"})
+        for (auto label : {i18n::text(i18n::Text::engine_default), i18n::text(i18n::Text::non_solid), i18n::text(i18n::Text::solid)})
             SendDlgItemMessageW(dlg, IDC_SOLID, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendDlgItemMessageW(dlg, IDC_SOLID, CB_SETCURSEL, 0, 0);
         SendDlgItemMessageW(dlg, IDC_METHOD, EM_SETCUEBANNER, TRUE,
-                            reinterpret_cast<LPARAM>(L"Default or e.g. LZMA2:d=16m"));
-        SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
+                            reinterpret_cast<LPARAM>(i18n::text(i18n::Text::method_hint)));
+        SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(i18n::text(i18n::Text::volume_hint)));
         const auto resources = system_resources();
-        auto hint = std::format(L"System: {} available RAM / {} logical processors",
+        auto hint = i18n::format(i18n::Text::system_resources,
                                 display::size_text(resources.available_memory, state->size_units),
                                 resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
@@ -280,7 +280,7 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 if (format->thread_options) {
                     auto n = optional_number(dlg, IDC_THREADS);
                     if (n && !std::in_range<unsigned>(*n))
-                        throw std::out_of_range("Thread count exceeds engine integer range");
+                        throw i18n::Error(i18n::Text::err_thread_range);
                     if (n)
                         opts.resources.threads = static_cast<unsigned>(*n);
                 }
@@ -289,14 +289,14 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                     if (!opts.resources.adaptive_memory) {
                         auto mib = optional_number(dlg, IDC_MEMORY);
                         if (mib && *mib > (UINT64_MAX >> 20))
-                            throw std::out_of_range("Memory budget exceeds 64-bit range");
+                            throw i18n::Error(i18n::Text::err_memory_range);
                         if (mib)
                             opts.resources.memory_bytes = *mib << 20;
                     }
                 }
                 opts.encrypt_headers = format->header_encryption && IsDlgButtonChecked(dlg, IDC_HEADERS) == BST_CHECKED;
                 if (opts.encrypt_headers && password.empty()) {
-                    MessageBoxW(dlg, L"Enter a password to encrypt file names.", L"chaos.zip", MB_ICONINFORMATION);
+                    MessageBoxW(dlg, i18n::text(i18n::Text::password_required), L"chaos.zip", MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (!password.empty())
@@ -304,7 +304,7 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 else
                     opts.password.reset();
             } catch (const std::exception& e) {
-                MessageBoxW(dlg, wide(e.what()).c_str(), L"chaos.zip", MB_ICONINFORMATION);
+                MessageBoxW(dlg, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONINFORMATION);
                 return TRUE;
             }
             SetDlgItemTextW(dlg, IDC_PASSWORD, L"");
@@ -325,8 +325,8 @@ std::optional<CreateDialog> ask_create_options(HWND owner, display::UnitSystem s
     state.formats = chaoszip::formats();
     std::erase_if(state.formats, [](const FormatInfo& format) { return !format.writable; });
     if (state.formats.empty())
-        throw std::runtime_error("No writable formats in the loaded 7-Zip engine");
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_CREATE_OPTIONS), owner, create_dialog,
+        throw i18n::Error(i18n::Text::err_no_writer);
+    if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_CREATE_OPTIONS), owner, create_dialog,
                         reinterpret_cast<LPARAM>(&state)) != IDOK)
         return std::nullopt;
     return state;
@@ -335,7 +335,7 @@ fs::path save_file(HWND hwnd, const std::wstring& format, const std::wstring& ex
     ComPtr<IFileSaveDialog> d;
     if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.GetAddressOf()))))
         return {};
-    const auto label = format + L" archive";
+    const auto label = format + i18n::text(i18n::Text::archive_suffix);
     const auto pattern = extension.empty() ? std::wstring(L"*.*") : L"*." + extension;
     const auto filename = extension.empty() ? std::wstring(L"archive") : L"archive." + extension;
     COMDLG_FILTERSPEC filter{label.c_str(), pattern.c_str()};
@@ -359,7 +359,7 @@ fs::path save_file(HWND hwnd, const std::wstring& format, const std::wstring& ex
 std::optional<OpenSelection> choose_archive(HWND hwnd) {
     auto available = chaoszip::formats();
     std::erase_if(available, [](const FormatInfo& f) { return !f.readable; });
-    std::vector<std::wstring> labels{L"All files (automatic detection)"}, patterns{L"*.*"};
+    std::vector<std::wstring> labels{i18n::text(i18n::Text::all_files)}, patterns{L"*.*"};
     for (const auto& format : available) {
         labels.push_back(format.name);
         std::wstring pattern;

@@ -28,8 +28,11 @@ try {
     Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
     $secondZip = Join-Path $work 'second archive 中文.zip'
     Copy-Item $zip $secondZip
-    foreach ($theme in @(@{Id=1;Name='main-light.png'},@{Id=2;Name='main-dark.png'})) {
-        $ini = "[general]`nsingle_instance=1`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
+    foreach ($theme in @(@{Id=1;Name='main-light.png';Language='en-US'},
+                         @{Id=2;Name='main-dark.png';Language='en-US'},
+                         @{Id=1;Name='main-zh-Hans.png';Language='zh-Hans';Appearance='外观';Menu='外观(A)...';Dialog='appearance-zh-Hans.png'},
+                         @{Id=1;Name='main-zh-Hant.png';Language='zh-Hant';Appearance='外觀';Menu='外觀(A)...';Dialog='appearance-zh-Hant.png'})) {
+        $ini = "[general]`nsingle_instance=1`nlanguage=$($theme.Language)`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
         [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
         try {
@@ -49,7 +52,9 @@ try {
             $height = [Math]::Min(700,[ChaosGui]::GetSystemMetrics(1)-70)
             if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
             Save-Window $main $theme.Name
-            if ($theme.Id -eq 1) {
+            if ($theme.Language -ne 'en-US') {
+                Show-Dialog $process $main $theme.Menu $theme.Appearance $theme.Dialog
+            } elseif ($theme.Id -eq 1) {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
                 Show-Dialog $process $main 'Windows Shell integration...' 'Windows Shell integration' 'shell-integration.png'
@@ -68,6 +73,6 @@ try {
             $process.Dispose()
         }
     }
-    [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),"[general]`nsingle_instance=0`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),"[general]`nsingle_instance=0`nlanguage=en-US`n",[Text.UTF8Encoding]::new($false))
     Test-MultipleInstances (Join-Path $work 'chaos.zip.exe') $zip $secondZip
 } finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

@@ -15,7 +15,7 @@ void show_page(State& s) {
         ListView_EnsureVisible(s.window.list, 0, FALSE);
     EnableWindow(s.window.previous, !s.busy && s.workspace.active().pageStart > 0);
     EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
-    auto text = std::format(L"{}–{} / {} shown  •  {} archive items", count ? s.workspace.active().pageStart + 1 : 0,
+    auto text = i18n::format(i18n::Text::page_summary, count ? s.workspace.active().pageStart + 1 : 0,
                             s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
                             s.workspace.active().entries.size());
     SetWindowTextW(s.window.status, text.c_str());
@@ -41,7 +41,7 @@ void publish_view(State& s) {
 void rebuild(State& s, std::wstring directory, std::wstring query, int column, bool descending) {
     if (s.busy)
         return;
-    start(s, L"Building view", [&s, directory = std::move(directory), query = std::move(query), column, descending] {
+    start(s, i18n::text(i18n::Text::building_view), [&s, directory = std::move(directory), query = std::move(query), column, descending] {
         auto rows = browse(s.workspace.active().entries, BrowserOptions{.directory = directory,
                                                                         .query = query,
                                                                         .sort_column = column,
@@ -83,13 +83,13 @@ void open_folder(State& s, int item) {
             try {
                 open_entry(s, s.workspace.active().rows[index], false);
             } catch (const std::exception& e) {
-                MessageBoxW(s.window.hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+                MessageBoxW(s.window.hwnd, i18n::error_text(e).c_str(), L"chaos.zip", MB_ICONERROR);
             }
     }
 }
 std::wstring tab_title(const ArchiveView& view) {
     if (view.current.empty())
-        return L"New tab";
+        return i18n::text(i18n::Text::new_tab);
     auto name = view.current.filename().wstring();
     if (!view.parents.empty())
         name = view.parents.front().path.filename().wstring() + L" › " + name;
@@ -119,12 +119,12 @@ void restore_tab_view(State& s) {
     SetWindowTextW(s.window.address, address.c_str());
     show_page(s);
     if (s.workspace.active().current.empty())
-        SetWindowTextW(s.window.status, L"Open an archive or create a new one.");
+        SetWindowTextW(s.window.status, i18n::text(i18n::Text::welcome));
     else {
         try {
             check_revision(s.workspace.active().current, s.workspace.active().currentRevision);
         } catch (...) {
-            SetWindowTextW(s.window.status, L"Archive changed on disk. Refresh before using this tab.");
+            SetWindowTextW(s.window.status, i18n::text(i18n::Text::archive_changed));
         }
     }
     sync_tabs(s);

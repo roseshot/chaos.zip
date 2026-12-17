@@ -34,17 +34,17 @@ void refresh(HWND hwnd, Dialog& dialog) {
     for (const auto& ext : extensions) {
         auto index = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ext.c_str()));
         if (index == LB_ERR || index == LB_ERRSPACE)
-            throw std::runtime_error("Cannot display supported extensions");
+            throw i18n::Error(i18n::Text::err_ext_display);
         bool selected = dialog.current.executable.empty() && dialog.current.extensions.empty()
                             ? std::ranges::any_of(suggested, [&](std::wstring_view value) { return value == ext; })
                             : std::ranges::binary_search(dialog.current.extensions, ext);
         SendMessageW(list, LB_SETSEL, selected, index);
     }
     std::wstring status = dialog.current.executable.empty()
-                              ? L"No shell registration for this user."
-                              : L"Registered executable: " + dialog.current.executable.native();
+                              ? i18n::text(i18n::Text::no_shell_registration)
+                              : i18n::text(i18n::Text::registered_exe) + dialog.current.executable.native();
     if (!dialog.engineAvailable)
-        status += L"\nEngine unavailable; removal is still possible.";
+        status += i18n::text(i18n::Text::engine_unavailable);
     SetDlgItemTextW(hwnd, IDC_SHELL_STATUS, status.c_str());
     EnableWindow(GetDlgItem(hwnd, IDC_SHELL_APPLY), dialog.engineAvailable);
     EnableWindow(GetDlgItem(hwnd, IDC_SHELL_REMOVE),
@@ -55,17 +55,17 @@ std::vector<std::wstring> selection(HWND hwnd) {
     auto list = GetDlgItem(hwnd, IDC_SHELL_EXTENSIONS);
     auto count = SendMessageW(list, LB_GETCOUNT, 0, 0);
     if (count == LB_ERR)
-        throw std::runtime_error("Cannot read extension list");
+        throw i18n::Error(i18n::Text::err_ext_list);
     std::vector<std::wstring> selected;
     for (LRESULT i = 0; i < count; ++i) {
         if (SendMessageW(list, LB_GETSEL, i, 0) <= 0)
             continue;
         auto size = SendMessageW(list, LB_GETTEXTLEN, i, 0);
         if (size == LB_ERR)
-            throw std::runtime_error("Cannot read extension");
+            throw i18n::Error(i18n::Text::err_ext_read);
         std::wstring value(static_cast<size_t>(size) + 1, L'\0');
         if (SendMessageW(list, LB_GETTEXT, i, reinterpret_cast<LPARAM>(value.data())) == LB_ERR)
-            throw std::runtime_error("Cannot read extension");
+            throw i18n::Error(i18n::Text::err_ext_read);
         value.resize(static_cast<size_t>(size));
         selected.push_back(std::move(value));
     }
@@ -88,14 +88,14 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                 return TRUE;
             auto selected = selection(hwnd);
             if (selected.empty())
-                throw std::invalid_argument("Select at least one extension, or use Remove registration.");
+                throw i18n::Error(i18n::Text::err_ext_select);
             if (!std::ranges::all_of(
                     selected, [&](const auto& ext) { return std::ranges::binary_search(dialog->available, ext); }))
-                throw std::invalid_argument("Deselect extensions not supported by the current engine.");
+                throw i18n::Error(i18n::Text::err_ext_unsupported);
             auto current = shell::registered();
             if (!current.executable.empty() && current.executable != dialog->state.executable &&
-                MessageBoxW(hwnd, L"Replace the existing chaos.zip shell registration with this executable path?",
-                            L"Shell integration", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                MessageBoxW(hwnd, i18n::text(i18n::Text::replace_registration),
+                            i18n::text(i18n::Text::shell_settings_title), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return TRUE;
             try {
                 shell::register_types(dialog->state.executable, selected, HKEY_CURRENT_USER,
@@ -112,8 +112,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         case IDC_SHELL_REMOVE:
             if (MessageBoxW(
                     hwnd,
-                    L"Remove this user's chaos.zip registration? If chaos.zip is currently a default app, Windows may ask you to choose another.",
-                    L"Shell integration", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+                    i18n::text(i18n::Text::remove_registration_question),
+                    i18n::text(i18n::Text::shell_settings_title), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
                 try {
                     shell::unregister_types();
                 } catch (...) {
@@ -126,7 +126,7 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         case IDC_SHELL_DEFAULTS:
             if (!shell::open_default_apps(hwnd))
-                throw std::runtime_error("Cannot open Windows Default apps");
+                throw i18n::Error(i18n::Text::err_default_apps);
             return TRUE;
         case IDOK:
         case IDCANCEL:
@@ -134,7 +134,7 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
     } catch (const std::exception& e) {
-        MessageBoxW(hwnd, wide(e.what()).c_str(), L"Shell integration", MB_ICONERROR);
+        MessageBoxW(hwnd, i18n::error_text(e).c_str(), i18n::text(i18n::Text::shell_settings_title), MB_ICONERROR);
         if (message == WM_INITDIALOG)
             EndDialog(hwnd, IDCANCEL);
         return TRUE;
@@ -160,7 +160,7 @@ void show_shell_settings(State& s) {
     } catch (...) {
         dialog.engineAvailable = false;
     }
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHELL), s.window.hwnd, dialog_proc,
+    i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHELL), s.window.hwnd, dialog_proc,
                     reinterpret_cast<LPARAM>(&dialog));
 }
 }

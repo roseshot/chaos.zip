@@ -1,3 +1,4 @@
+add_subdirectory(i18n)
 add_subdirectory(archive)
 add_subdirectory(model)
 add_subdirectory(platform)

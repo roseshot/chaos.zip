@@ -50,7 +50,8 @@ std::string to_utf8(std::wstring_view text) {
 }
 std::string serialize(const Settings& settings) {
     return std::string("[general]\nsingle_instance=") + (settings.single_instance ? "1\n" : "0\n") +
-           "size_base=" + (settings.size_units == display::UnitSystem::si ? "1000\n" : "1024\n") + "\n[appearance]\n" +
+           "size_base=" + (settings.size_units == display::UnitSystem::si ? "1000\n" : "1024\n") +
+           "language=" + std::string(i18n::tag(settings.language)) + "\n\n[appearance]\n" +
            to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" + hotkeys::serialize(settings.hotkeys);
 }
 Settings parse(std::string_view text) {
@@ -62,6 +63,7 @@ Settings parse(std::string_view text) {
     std::string appearanceText, hotkeyText;
     bool singleInstance = false;
     auto sizeUnits = display::UnitSystem::iec;
+    auto language = i18n::Preference::system;
     while (!text.empty()) {
         auto end = text.find('\n');
         auto line = text.substr(0, end);
@@ -82,6 +84,8 @@ Settings parse(std::string_view text) {
                     sizeUnits = display::UnitSystem::si;
                 else if (line == "size_base=1024")
                     sizeUnits = display::UnitSystem::iec;
+                else if (line.starts_with("language="))
+                    language = i18n::parse_preference(line.substr(9));
             }
             auto* destination = section == Section::appearance ? &appearanceText
                                 : section == Section::hotkeys  ? &hotkeyText
@@ -95,7 +99,7 @@ Settings parse(std::string_view text) {
             break;
         text.remove_prefix(end + 1);
     }
-    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText), singleInstance, sizeUnits};
+    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText), singleInstance, sizeUnits, language};
 }
 Settings load(const fs::path& path) {
     if (!fs::exists(path))
@@ -166,6 +170,9 @@ void save_section(const fs::path& path, const Settings& settings, Section sectio
             break;
         case Section::size_units:
             current.size_units = settings.size_units;
+            break;
+        case Section::language:
+            current.language = settings.language;
             break;
         }
     });

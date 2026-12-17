@@ -40,6 +40,13 @@ bool Session::toggle_size_units() {
         values_.size_units == display::UnitSystem::iec ? display::UnitSystem::si : display::UnitSystem::iec;
     return persist(Section::size_units);
 }
+bool Session::set_language(i18n::Preference value) {
+    const auto old = values_.language;
+    values_.language = value;
+    if (persist(Section::language)) return true;
+    values_.language = old;
+    return false;
+}
 bool Session::toggle_single_instance() {
     if (path_.empty())
         throw std::runtime_error("No portable configuration path");

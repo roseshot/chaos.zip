@@ -7,39 +7,39 @@
 namespace chaoszip::hotkeys {
 namespace {
 constexpr std::array<Command, count> catalog{
-    {{Action::open, "open", L"Open archive", {'O', ctrl}},
-     {Action::create, "create", L"Create archive", {'N', ctrl}},
-     {Action::close, "close", L"Close archive", {'W', ctrl}},
-     {Action::add, "add", L"Add files or folders", {}},
-     {Action::remove, "remove", L"Remove selected entries", {VK_DELETE, 0}, true},
-     {Action::extract, "extract", L"Extract", {}},
-     {Action::extract_selected, "extract_selected", L"Extract selected", {}},
-     {Action::extract_all, "extract_all", L"Extract all", {}},
-     {Action::test, "test", L"Test archive", {}},
-     {Action::cancel, "cancel", L"Cancel operation", {VK_ESCAPE, 0}},
-     {Action::rename, "rename", L"Rename", {VK_F2, 0}},
-     {Action::new_folder, "new_folder", L"New folder", {'N', ctrl | shift}},
-     {Action::refresh, "refresh", L"Refresh", {VK_F5, 0}},
-     {Action::up, "up", L"Go up", {VK_BACK, 0}, true},
-     {Action::activate, "activate", L"Activate focused entry", {VK_RETURN, 0}, true},
-     {Action::select_all, "select_all", L"Select visible page", {'A', ctrl}, true},
-     {Action::copy_paths, "copy_paths", L"Copy archive paths", {'C', ctrl}, true},
-     {Action::properties, "properties", L"Properties", {VK_RETURN, alt}},
-     {Action::open_entry, "open_entry", L"Open in associated app", {}},
-     {Action::open_nested, "open_nested", L"Open as nested archive", {}},
-     {Action::previous_page, "previous_page", L"Previous page", {}},
-     {Action::next_page, "next_page", L"Next page", {}},
-     {Action::appearance, "appearance", L"Appearance settings", {}},
-     {Action::preferences, "preferences", L"Keyboard shortcuts", {}},
-     {Action::exit_app, "exit_app", L"Exit application", {}},
-     {Action::write_back, "write_back", L"Write back last opened file", {}},
-     {Action::new_tab, "new_tab", L"New tab", {'T', ctrl}},
-     {Action::close_tab, "close_tab", L"Close tab", {'W', ctrl | shift}},
-     {Action::next_tab, "next_tab", L"Next tab", {VK_TAB, ctrl}},
-     {Action::previous_tab, "previous_tab", L"Previous tab", {VK_TAB, ctrl | shift}},
-     {Action::reveal_archive, "reveal_archive", L"Show archive in Explorer", {}},
-     {Action::single_instance, "single_instance", L"Toggle single instance (restart required)", {}},
-     {Action::shell_settings, "shell_settings", L"Windows Shell integration", {}}}};
+    {{Action::open, "open", i18n::Text::open_archive, {'O', ctrl}},
+     {Action::create, "create", i18n::Text::create_archive, {'N', ctrl}},
+     {Action::close, "close", i18n::Text::close_archive, {'W', ctrl}},
+     {Action::add, "add", i18n::Text::add_files, {}},
+     {Action::remove, "remove", i18n::Text::remove_selected, {VK_DELETE, 0}, true},
+     {Action::extract, "extract", i18n::Text::extract, {}},
+     {Action::extract_selected, "extract_selected", i18n::Text::extract_selected, {}},
+     {Action::extract_all, "extract_all", i18n::Text::extract_all, {}},
+     {Action::test, "test", i18n::Text::test_archive, {}},
+     {Action::cancel, "cancel", i18n::Text::cancel_operation, {VK_ESCAPE, 0}},
+     {Action::rename, "rename", i18n::Text::rename, {VK_F2, 0}},
+     {Action::new_folder, "new_folder", i18n::Text::new_folder, {'N', ctrl | shift}},
+     {Action::refresh, "refresh", i18n::Text::refresh, {VK_F5, 0}},
+     {Action::up, "up", i18n::Text::go_up, {VK_BACK, 0}, true},
+     {Action::activate, "activate", i18n::Text::activate_entry, {VK_RETURN, 0}, true},
+     {Action::select_all, "select_all", i18n::Text::select_page, {'A', ctrl}, true},
+     {Action::copy_paths, "copy_paths", i18n::Text::copy_paths, {'C', ctrl}, true},
+     {Action::properties, "properties", i18n::Text::properties, {VK_RETURN, alt}},
+     {Action::open_entry, "open_entry", i18n::Text::open_associated, {}},
+     {Action::open_nested, "open_nested", i18n::Text::open_nested, {}},
+     {Action::previous_page, "previous_page", i18n::Text::previous_page, {}},
+     {Action::next_page, "next_page", i18n::Text::next_page, {}},
+     {Action::appearance, "appearance", i18n::Text::appearance_settings, {}},
+     {Action::preferences, "preferences", i18n::Text::keyboard_shortcuts, {}},
+     {Action::exit_app, "exit_app", i18n::Text::exit_application, {}},
+     {Action::write_back, "write_back", i18n::Text::writeback, {}},
+     {Action::new_tab, "new_tab", i18n::Text::new_tab, {'T', ctrl}},
+     {Action::close_tab, "close_tab", i18n::Text::close_tab, {'W', ctrl | shift}},
+     {Action::next_tab, "next_tab", i18n::Text::next_tab, {VK_TAB, ctrl}},
+     {Action::previous_tab, "previous_tab", i18n::Text::previous_tab, {VK_TAB, ctrl | shift}},
+     {Action::reveal_archive, "reveal_archive", i18n::Text::reveal_archive, {}},
+     {Action::single_instance, "single_instance", i18n::Text::toggle_single, {}},
+     {Action::shell_settings, "shell_settings", i18n::Text::shell_integration, {}}}};
 constexpr size_t index(Action action) {
     return static_cast<size_t>(action);
 }
@@ -107,7 +107,7 @@ std::optional<Action> lookup(const Bindings& bindings, Chord chord) noexcept {
 }
 std::wstring label(Chord chord) {
     if (!chord.key)
-        return L"Unassigned";
+        return i18n::text(i18n::Text::unassigned);
     std::wstring result;
     if (chord.modifiers & ctrl)
         result += L"Ctrl+";
@@ -129,35 +129,35 @@ std::wstring label(Chord chord) {
     }
     switch (chord.key) {
     case VK_RETURN:
-        return result + L"Enter";
+        return result + i18n::text(i18n::Text::key_enter);
     case VK_BACK:
-        return result + L"Backspace";
+        return result + i18n::text(i18n::Text::key_backspace);
     case VK_ESCAPE:
-        return result + L"Esc";
+        return result + i18n::text(i18n::Text::key_esc);
     case VK_DELETE:
-        return result + L"Delete";
+        return result + i18n::text(i18n::Text::key_delete);
     case VK_TAB:
-        return result + L"Tab";
+        return result + i18n::text(i18n::Text::key_tab);
     case VK_SPACE:
-        return result + L"Space";
+        return result + i18n::text(i18n::Text::key_space);
     case VK_INSERT:
-        return result + L"Insert";
+        return result + i18n::text(i18n::Text::key_insert);
     case VK_PRIOR:
-        return result + L"Page Up";
+        return result + i18n::text(i18n::Text::key_page_up);
     case VK_NEXT:
-        return result + L"Page Down";
+        return result + i18n::text(i18n::Text::key_page_down);
     case VK_HOME:
-        return result + L"Home";
+        return result + i18n::text(i18n::Text::key_home);
     case VK_END:
-        return result + L"End";
+        return result + i18n::text(i18n::Text::key_end);
     case VK_LEFT:
-        return result + L"Left";
+        return result + i18n::text(i18n::Text::key_left);
     case VK_RIGHT:
-        return result + L"Right";
+        return result + i18n::text(i18n::Text::key_right);
     case VK_UP:
-        return result + L"Up";
+        return result + i18n::text(i18n::Text::key_up);
     case VK_DOWN:
-        return result + L"Down";
+        return result + i18n::text(i18n::Text::key_down);
     }
     auto scan = MapVirtualKeyW(chord.key, MAPVK_VK_TO_VSC_EX);
     LONG info = static_cast<LONG>((scan & 0xff) << 16);

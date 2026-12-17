@@ -94,3 +94,10 @@ Windows Default apps URI, relocation and removal, and isolated registry tests.
 Explorer quick action batch: static single-selection Extract here / folder and optional
 Compress 7z / ZIP, strict command-line parsing, collision-safe output selection,
 existing task progress and password flow, registry and archive regression tests.
+
+I18n reorganization: English, Simplified Chinese and Traditional Chinese; stable
+message IDs in `src/i18n/catalog.inc`, shared native dialog layout and locale headers,
+Windows preferred-language negotiation, positional format placeholders, localized
+validation errors and independently persisted language preference. Add translations
+and native resource coverage when adding a locale. Keep diagnostic details and all
+machine-readable keys independent of the UI locale. No legacy translation layer.

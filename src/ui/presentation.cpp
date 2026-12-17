@@ -180,10 +180,10 @@ void paint(State& s) {
             brush->SetColor(s.render.highContrast ? colorf(s.render.fg())
                             : s.render.dark       ? D2D1::ColorF(0xB5B5B5)
                                                   : D2D1::ColorF(0x555555));
-            auto line = s.workspace.active().current.empty() ? std::wstring(L"Native archive manager")
+            auto line = s.workspace.active().current.empty() ? std::wstring(i18n::text(i18n::Text::subtitle))
                                                              : s.workspace.active().current.wstring();
             if (!s.workspace.active().parents.empty())
-                line = std::format(L"{}  >  {}  (nested, read-only)",
+                line = i18n::format(i18n::Text::nested_summary,
                                    s.workspace.active().parents.front().path.filename().wstring(),
                                    s.workspace.active().current.filename().wstring());
             if (auto layout = make_text(s.render, s.settings.values().appearance, line, s.render.subtitle.Get(),
