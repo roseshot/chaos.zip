@@ -184,3 +184,14 @@ buttons wrap when needed; the list font controls row height. Extremely large siz
 may require a larger window; native menus and system dialogs retain OS styling.
 Settings are saved beside the executable as UTF-16LE `chaoszip.appearance.ini`;
 if that directory is read-only, settings apply for the session with a warning.
+
+### Keyboard shortcuts
+
+View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
+keys, clearing individual bindings, explicitly reassigning a conflicting chord,
+restoring defaults, and applying changes immediately. Menu labels follow the
+active bindings. The 25 commands use stable identifiers in
+`chaoszip.hotkeys.ini` beside the executable. Text-editing shortcuts and IME
+input retain priority; list-only commands are active in the archive list.
+Windows-reserved shortcuts and global/background registration are not supported.
+If the portable directory is read-only, changes apply for the current session.

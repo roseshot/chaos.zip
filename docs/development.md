@@ -39,3 +39,8 @@ Appearance batch: installed fonts, independent point sizes, Latin/digit/CJK runs
 OpenType features, DPI/text-scale changes, theme preference, portable persistence
 and parser/Unicode/configuration tests. Full native-dialog styling and visual
 regression coverage remain follow-up work.
+
+Keyboard shortcuts batch: single command catalog, configurable foreground chords,
+conflict reassignment, native text editing priority, dynamic menu labels, portable
+persistence and regression tests. Also fix the missing C++/WinRT Foundation
+header required by the text-scale event delegate in the appearance batch.

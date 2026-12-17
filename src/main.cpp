@@ -1,6 +1,7 @@
 #include "archive.hpp"
 #include "browser.hpp"
 #include "appearance.hpp"
+#include "hotkeys.hpp"
 #include "dialogs.h"
 #include <Windows.h>
 #include <windowsx.h>
@@ -12,6 +13,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winternl.h>
 #include <algorithm>
@@ -31,8 +33,15 @@
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
 namespace ap=chaoszip::appearance;
+namespace hk=chaoszip::hotkeys;
 namespace {
-enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested,Appearance};
+enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested,Appearance,HotkeySettings,ActivateEntry};
+constexpr std::array<int,hk::count> shortcutCommands{
+    Open,Create,CloseArchive,Add,Remove,Extract,ExtractSelected,ExtractAll,
+    Test,Cancel,Rename,NewFolder,Refresh,Up,ActivateEntry,SelectAll,CopyPaths,
+    Properties,OpenEntry,OpenNested,PreviousPage,NextPage,Appearance,HotkeySettings,ExitApp
+};
+constexpr size_t action_index(hk::Action action){return static_cast<size_t>(action);}
 struct Revision {
     uintmax_t size{};
     fs::file_time_type modified{};
@@ -56,7 +65,8 @@ struct State {
     std::array<HWND,7> buttons{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false,highContrast=false;
     ap::Preferences prefs;
-    fs::path prefsPath;
+    fs::path prefsPath,hotkeysPath;
+    hk::Bindings hotkeys=hk::defaults();
     double textScale=1.0,layoutScale=1.0;
     std::wstring uiFamily,listFamily,monoFamily,cjkFamily;
     HFONT uiFont{},listFont{},monoFont{};
@@ -628,10 +638,12 @@ void controls(State& s){
     EnableWindow(s.previous,!s.busy&&s.pageStart>0);
     EnableWindow(s.next,!s.busy&&s.pageStart+pageSize<s.rows.size());
     if(s.menu){
-        for(int id:{Open,Create,Appearance})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy?MF_ENABLED:MF_GRAYED));
-        for(int id:{Extract,Test,Refresh,CloseArchive,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,Up,OpenEntry,OpenNested})
+        for(int id:{Open,Create,Appearance,HotkeySettings})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy?MF_ENABLED:MF_GRAYED));
+        for(int id:{Extract,Test,Refresh,CloseArchive,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,Up,OpenEntry,OpenNested,ActivateEntry})
             EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened?MF_ENABLED:MF_GRAYED));
         for(int id:{Add,Remove,Rename,NewFolder})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened&&s.parents.empty()?MF_ENABLED:MF_GRAYED));
+        EnableMenuItem(s.menu,PreviousPage,MF_BYCOMMAND|(!s.busy&&s.pageStart>0?MF_ENABLED:MF_GRAYED));
+        EnableMenuItem(s.menu,NextPage,MF_BYCOMMAND|(!s.busy&&s.pageStart+pageSize<s.rows.size()?MF_ENABLED:MF_GRAYED));
         EnableMenuItem(s.menu,Cancel,MF_BYCOMMAND|(s.busy?MF_ENABLED:MF_GRAYED));
         DrawMenuBar(s.hwnd);
     }
@@ -833,10 +845,143 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     }
     return FALSE;
 }
+std::wstring menu_label(const State& s,int id,std::wstring text){
+    auto tab=text.find(L'\t');if(tab!=text.npos)text.resize(tab);
+    auto command=std::ranges::find(shortcutCommands,id);
+    if(command!=shortcutCommands.end()){
+        auto chord=s.hotkeys[static_cast<size_t>(command-shortcutCommands.begin())];
+        if(chord.key)text+=L"\t"+hk::label(chord);
+    }
+    return text;
+}
+void update_shortcut_labels(State& s,HMENU menu){
+    if(!menu)return;
+    for(int i=0;i<GetMenuItemCount(menu);++i){
+        if(auto sub=GetSubMenu(menu,i)){update_shortcut_labels(s,sub);continue;}
+        MENUITEMINFOW item{sizeof(item)};item.fMask=MIIM_ID|MIIM_FTYPE|MIIM_STRING;
+        if(!GetMenuItemInfoW(menu,i,TRUE,&item)||(item.fType&MFT_SEPARATOR))continue;
+        std::wstring text(item.cch+1,L'\0');item.dwTypeData=text.data();item.cch=static_cast<UINT>(text.size());
+        if(!GetMenuItemInfoW(menu,i,TRUE,&item))continue;
+        text.resize(item.cch);text=menu_label(s,static_cast<int>(item.wID),std::move(text));
+        MENUITEMINFOW replacement{sizeof(replacement)};replacement.fMask=MIIM_STRING;replacement.dwTypeData=text.data();
+        SetMenuItemInfoW(menu,i,TRUE,&replacement);
+    }
+}
+uint8_t held_modifiers(){
+    uint8_t value=0;
+    if(GetKeyState(VK_CONTROL)&0x8000)value|=hk::ctrl;
+    if(GetKeyState(VK_SHIFT)&0x8000)value|=hk::shift;
+    if(GetKeyState(VK_MENU)&0x8000)value|=hk::alt;
+    return value;
+}
+bool win_key_held(){return (GetKeyState(VK_LWIN)&0x8000)||(GetKeyState(VK_RWIN)&0x8000);}
+struct ShortcutDialog {
+    State& state;
+    hk::Bindings draft;
+    size_t selected{};
+    bool recording=false;
+};
+void show_shortcut(HWND dlg,ShortcutDialog& data){
+    auto chord=data.draft[data.selected];
+    SetDlgItemTextW(dlg,IDC_SHORTCUT_CAPTURE,hk::label(chord).c_str());
+    SetDlgItemTextW(dlg,IDC_SHORTCUT_SCOPE,hk::commands()[data.selected].list_only?
+        L"Scope: archive file list":L"Scope: main window (native text editing takes priority)");
+    SetDlgItemTextW(dlg,IDC_SHORTCUT_RECORD,L"Record...");
+}
+void populate_shortcuts(HWND dlg,ShortcutDialog& data){
+    SendDlgItemMessageW(dlg,IDC_SHORTCUT_ACTION,CB_RESETCONTENT,0,0);
+    for(const auto& command:hk::commands()){
+        auto label=std::wstring(command.label)+L"  —  "+hk::label(data.draft[action_index(command.action)]);
+        SendDlgItemMessageW(dlg,IDC_SHORTCUT_ACTION,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    SendDlgItemMessageW(dlg,IDC_SHORTCUT_ACTION,CB_SETCURSEL,data.selected,0);
+    show_shortcut(dlg,data);
+}
+LRESULT CALLBACK shortcut_capture(HWND edit,UINT message,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR ref){
+    auto& data=*reinterpret_cast<ShortcutDialog*>(ref);
+    auto dlg=GetParent(edit);
+    if(message==WM_GETDLGCODE&&data.recording)return DLGC_WANTALLKEYS|DLGC_WANTCHARS;
+    if(message==WM_KILLFOCUS&&data.recording){data.recording=false;show_shortcut(dlg,data);}
+    if(data.recording&&(message==WM_KEYDOWN||message==WM_SYSKEYDOWN))try{
+        if(wp==VK_CONTROL||wp==VK_SHIFT||wp==VK_MENU||wp==VK_LCONTROL||wp==VK_RCONTROL||
+           wp==VK_LSHIFT||wp==VK_RSHIFT||wp==VK_LMENU||wp==VK_RMENU||wp==VK_LWIN||wp==VK_RWIN)return 0;
+        if(wp>0xfe||win_key_held())return 0;
+        hk::Chord chord{static_cast<uint16_t>(wp),held_modifiers()};
+        if(!hk::valid(chord)){SetDlgItemTextW(dlg,IDC_SHORTCUT_SCOPE,L"This key combination belongs to Windows or cannot be bound.");return 0;}
+        data.recording=false;
+        if(auto other=hk::lookup(data.draft,chord);other&&action_index(*other)!=data.selected){
+            auto question=std::format(L"{} is assigned to {}. Reassign it here and clear the previous binding?",hk::label(chord),hk::commands()[action_index(*other)].label);
+            if(MessageBoxW(dlg,question.c_str(),L"Shortcut conflict",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES){populate_shortcuts(dlg,data);return 0;}
+            data.draft[action_index(*other)]={};
+        }
+        data.draft[data.selected]=chord;populate_shortcuts(dlg,data);
+        return 0;
+    }catch(...){data.recording=false;MessageBoxW(dlg,L"Could not record the shortcut.",L"Keyboard shortcuts",MB_ICONERROR);return 0;}
+    if(data.recording&&(message==WM_CHAR||message==WM_SYSCHAR))return 0;
+    if(message==WM_NCDESTROY)RemoveWindowSubclass(edit,shortcut_capture,id);
+    return DefSubclassProc(edit,message,wp,lp);
+}
+INT_PTR CALLBACK shortcuts_dialog(HWND dlg,UINT message,WPARAM wp,LPARAM lp){
+    auto* data=reinterpret_cast<ShortcutDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
+    if(message==WM_INITDIALOG){
+        data=reinterpret_cast<ShortcutDialog*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        if(!SetWindowSubclass(GetDlgItem(dlg,IDC_SHORTCUT_CAPTURE),shortcut_capture,1,reinterpret_cast<DWORD_PTR>(data))){EndDialog(dlg,IDCANCEL);return TRUE;}
+        populate_shortcuts(dlg,*data);return TRUE;
+    }
+    if(message==WM_COMMAND&&data){
+        const auto id=LOWORD(wp);
+        if(id==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(id==IDC_SHORTCUT_ACTION&&HIWORD(wp)==CBN_SELCHANGE){
+            auto index=SendDlgItemMessageW(dlg,IDC_SHORTCUT_ACTION,CB_GETCURSEL,0,0);
+            if(index>=0&&static_cast<size_t>(index)<hk::count)data->selected=static_cast<size_t>(index);
+            data->recording=false;show_shortcut(dlg,*data);return TRUE;
+        }
+        if(id==IDC_SHORTCUT_RECORD){
+            data->recording=true;
+            SetDlgItemTextW(dlg,IDC_SHORTCUT_CAPTURE,L"Press a key or combination...");
+            SetFocus(GetDlgItem(dlg,IDC_SHORTCUT_CAPTURE));return TRUE;
+        }
+        if(id==IDC_SHORTCUT_CLEAR){data->recording=false;data->draft[data->selected]={};populate_shortcuts(dlg,*data);return TRUE;}
+        if(id==IDC_SHORTCUT_DEFAULTS){data->recording=false;data->draft=hk::defaults();populate_shortcuts(dlg,*data);return TRUE;}
+        if(id==IDOK||id==IDC_SHORTCUT_APPLY){
+            try{
+                if(!hk::valid(data->draft))throw std::runtime_error("Invalid or duplicate keyboard shortcut");
+                auto& s=data->state;s.hotkeys=data->draft;update_shortcut_labels(s,s.menu);DrawMenuBar(s.hwnd);
+                try{if(s.hotkeysPath.empty())throw std::runtime_error("No portable configuration path");hk::save(s.hotkeysPath,s.hotkeys);}
+                catch(...){MessageBoxW(dlg,L"Shortcuts applied for this session, but the portable configuration could not be saved.",L"Keyboard shortcuts",MB_ICONWARNING);}
+                if(id==IDOK)EndDialog(dlg,IDOK);
+            }catch(const std::exception& e){MessageBoxW(dlg,wide(e.what()).c_str(),L"Keyboard shortcuts",MB_ICONERROR);}
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+bool dispatch_shortcut(State& s,const MSG& message){
+    if(message.message!=WM_KEYDOWN&&message.message!=WM_SYSKEYDOWN)return false;
+    if(message.wParam>0xfe||win_key_held())return false;
+    if(message.hwnd!=s.hwnd&&!IsChild(s.hwnd,message.hwnd))return false;
+    hk::Chord chord{static_cast<uint16_t>(message.wParam),held_modifiers()};
+    auto action=hk::lookup(s.hotkeys,chord);if(!action)return false;
+    auto index=action_index(*action);auto id=shortcutCommands[index];
+    auto focus=GetFocus();
+    if(hk::commands()[index].list_only&&focus!=s.list)return false;
+    if(s.busy&&id!=Cancel&&id!=ExitApp)return false;
+    if(id==Cancel&&!s.busy)return false;
+    if(focus==s.search||focus==s.address){
+        if(hk::native_edit_key(chord))return false;
+    }
+    if(id!=Open&&id!=Create&&id!=Appearance&&id!=HotkeySettings&&id!=ExitApp&&id!=Cancel&&s.current.empty())return false;
+    if(!s.parents.empty()&&(id==Add||id==Remove||id==Rename||id==NewFolder))return false;
+    // Consume repeats so one held key cannot reopen modal dialogs or repeat deletion.
+    if((message.lParam&(static_cast<LPARAM>(1)<<30))==0)SendMessageW(s.hwnd,WM_COMMAND,id,0);
+    return true;
+}
 void command(State& s,int id){
     if(id==Cancel){s.progress.cancel=true;return;}
     if(id==ExitApp){SendMessageW(s.hwnd,WM_CLOSE,0,0);return;}
     if(s.busy)return;
+    if(id==HotkeySettings){ShortcutDialog data{s,s.hotkeys};DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_SHORTCUTS),s.hwnd,shortcuts_dialog,reinterpret_cast<LPARAM>(&data));return;}
+    if(id==ActivateEntry){open_folder(s,ListView_GetNextItem(s.list,-1,LVNI_FOCUSED));return;}
     if(id==Appearance){DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APPEARANCE),s.hwnd,appearance_dialog,reinterpret_cast<LPARAM>(&s));return;}
     if(!s.parents.empty() && (id==Add||id==Remove||id==Rename||id==NewFolder))return;
     if(id==OpenEntry||id==OpenNested){auto rows=selected_rows(s);if(rows.size()==1)open_entry(s,rows.front(),id==OpenNested);return;}
@@ -976,6 +1121,7 @@ HMENU make_menu(){
     AppendMenuW(file,MF_SEPARATOR,0,nullptr);AppendMenuW(file,MF_STRING,Test,L"&Test archive");
     AppendMenuW(file,MF_STRING,Cancel,L"Cancel operation\tEsc");
     AppendMenuW(file,MF_SEPARATOR,0,nullptr);AppendMenuW(file,MF_STRING,ExitApp,L"E&xit");
+    AppendMenuW(edit,MF_STRING,ActivateEntry,L"Activate focused entry");
     AppendMenuW(edit,MF_STRING,OpenEntry,L"Open entry in associated app...");
     AppendMenuW(edit,MF_STRING,OpenNested,L"Open entry as archive");
     AppendMenuW(edit,MF_SEPARATOR,0,nullptr);
@@ -983,14 +1129,18 @@ HMENU make_menu(){
     AppendMenuW(edit,MF_STRING,NewFolder,L"New &folder...\tCtrl+Shift+N");
     AppendMenuW(edit,MF_STRING,Rename,L"&Rename...\tF2");
     AppendMenuW(edit,MF_STRING,Remove,L"&Remove\tDel");
-    AppendMenuW(edit,MF_SEPARATOR,0,nullptr);AppendMenuW(edit,MF_STRING,ExtractSelected,L"Extract selected...");
+    AppendMenuW(edit,MF_SEPARATOR,0,nullptr);AppendMenuW(edit,MF_STRING,Extract,L"Extract...");
+    AppendMenuW(edit,MF_STRING,ExtractSelected,L"Extract selected...");
     AppendMenuW(edit,MF_STRING,ExtractAll,L"Extract all...");
     AppendMenuW(edit,MF_SEPARATOR,0,nullptr);AppendMenuW(edit,MF_STRING,SelectAll,L"Select visible page\tCtrl+A");
     AppendMenuW(edit,MF_STRING,CopyPaths,L"Copy archive paths\tCtrl+C");
     AppendMenuW(edit,MF_STRING,Properties,L"Properties\tAlt+Enter");
     AppendMenuW(view,MF_STRING,Refresh,L"&Refresh\tF5");
     AppendMenuW(view,MF_STRING,Up,L"&Up\tBackspace");
+    AppendMenuW(view,MF_STRING,PreviousPage,L"Previous page");
+    AppendMenuW(view,MF_STRING,NextPage,L"Next page");
     AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,Appearance,L"&Appearance...");
+    AppendMenuW(view,MF_STRING,HotkeySettings,L"&Keyboard shortcuts...");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(file),L"&File");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(edit),L"&Edit");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");
@@ -1012,7 +1162,7 @@ void context_menu(State& s,LPARAM lp){
         }
     }
     auto rows=selected_rows(s);auto menu=CreatePopupMenu();if(!menu)return;
-    auto add=[&](int id,const wchar_t* label,bool enabled=true){AppendMenuW(menu,MF_STRING|(enabled?MF_ENABLED:MF_GRAYED),id,label);};
+    auto add=[&](int id,const wchar_t* label,bool enabled=true){auto text=menu_label(s,id,label);AppendMenuW(menu,MF_STRING|(enabled?MF_ENABLED:MF_GRAYED),id,text.c_str());};
     add(EnterFolder,L"Open folder",rows.size()==1&&rows.front().directory);
     add(OpenEntry,L"Open in associated app...",rows.size()==1&&!rows.front().directory);
     add(OpenNested,L"Open as nested archive",rows.size()==1&&!rows.front().directory);
@@ -1117,7 +1267,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         for(auto c:{s->up,s->address,s->search,s->previous,s->next})SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         SendMessageW(s->list,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         SendMessageW(s->status,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
-        s->menu=make_menu();SetMenu(hwnd,s->menu);
+        s->menu=make_menu();update_shortcut_labels(*s,s->menu);SetMenu(hwnd,s->menu);
         DragAcceptFiles(hwnd,TRUE);update_fonts(*s);theme(*s);controls(*s);layout(*s);return 0;}
     case WM_SIZE:layout(*s);return 0;
     case WM_DPICHANGED:{s->dpi=HIWORD(wp);s->target.Reset();update_fonts(*s);auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layout(*s);return 0;}
@@ -1169,14 +1319,6 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(h->idFrom==Entries && h->code==NM_DBLCLK){
             open_folder(*s,reinterpret_cast<NMITEMACTIVATE*>(lp)->iItem);return 0;
-        }
-        if(h->idFrom==Entries && h->code==LVN_KEYDOWN && !s->busy){
-            auto key=reinterpret_cast<NMLVKEYDOWN*>(lp)->wVKey;
-            if(key==VK_RETURN)open_folder(*s,ListView_GetNextItem(s->list,-1,LVNI_FOCUSED));
-            if(key==VK_BACK)SendMessageW(hwnd,WM_COMMAND,Up,0);
-            if(key==VK_DELETE)SendMessageW(hwnd,WM_COMMAND,Remove,0);
-            if(key=='A' && (GetKeyState(VK_CONTROL)&0x8000))ListView_SetItemState(s->list,-1,LVIS_SELECTED,LVIS_SELECTED);
-            return 0;
         }
         if(h->idFrom==Entries && h->code==LVN_GETDISPINFOW){
             auto* d=reinterpret_cast<NMLVDISPINFOW*>(lp);auto i=d->item.iItem;
@@ -1240,7 +1382,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
     State s;
-    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.prefsPath=fs::path(path).parent_path()/L"chaoszip.appearance.ini";s.prefs=ap::load(s.prefsPath);}}catch(...){}
+    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.prefsPath=fs::path(path).parent_path()/L"chaoszip.appearance.ini";s.hotkeysPath=s.prefsPath.parent_path()/L"chaoszip.hotkeys.ini";s.prefs=ap::load(s.prefsPath);s.hotkeys=hk::load(s.hotkeysPath);}}catch(...){}
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
@@ -1256,19 +1398,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         }catch(const std::exception& e){MessageBoxW(hwnd,wide(e.what()).c_str(),L"chaos.zip",MB_ICONERROR);}
         LocalFree(argv);
     }
-    ACCEL keys[]={{FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'N',Create},{FVIRTKEY|FCONTROL,'W',CloseArchive},
-        {FVIRTKEY|FCONTROL|FSHIFT,'N',NewFolder},{FVIRTKEY,VK_F2,Rename},{FVIRTKEY,VK_F5,Refresh},{FVIRTKEY,VK_ESCAPE,Cancel},
-        {FVIRTKEY|FALT,VK_RETURN,Properties}};
-    HACCEL accel=CreateAcceleratorTableW(keys,static_cast<int>(std::size(keys)));
     MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){
-        if(msg.message==WM_KEYDOWN&&GetFocus()==s.list&&!s.busy){
-            if((GetKeyState(VK_CONTROL)&0x8000)&&msg.wParam=='C'){SendMessageW(hwnd,WM_COMMAND,CopyPaths,0);continue;}
-            if((GetKeyState(VK_CONTROL)&0x8000)&&msg.wParam=='A'){SendMessageW(hwnd,WM_COMMAND,SelectAll,0);continue;}
-        }
-        if(accel&&TranslateAcceleratorW(hwnd,accel,&msg))continue;
+        if(dispatch_shortcut(s,msg))continue;
         if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
     if(subscribed)try{settings.TextScaleFactorChanged(textToken);}catch(...){}
-    if(accel)DestroyAcceleratorTable(accel);
     return static_cast<int>(msg.wParam);
 }

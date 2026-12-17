@@ -1,6 +1,7 @@
 #include "archive.hpp"
 #include "browser.hpp"
 #include "appearance.hpp"
+#include "hotkeys.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -81,6 +82,27 @@ void large_files(){
 }
 int main(int argc,char** argv){
     try{
+        namespace hk=chaoszip::hotkeys;
+        auto keys=hk::defaults();
+        require(hk::valid(keys));
+        require(hk::lookup(keys,{'O',hk::ctrl})==hk::Action::open);
+        require(hk::lookup(keys,{VK_RETURN,0})==hk::Action::activate);
+        require(!hk::valid(hk::Chord{VK_F4,hk::alt}));
+        require(!hk::valid(hk::Chord{VK_CONTROL,0}));
+        require(hk::native_edit_key({'C',hk::ctrl}) && !hk::native_edit_key({'O',hk::ctrl}));
+        auto keyIndex=[](hk::Action action){return static_cast<size_t>(action);};
+        keys[keyIndex(hk::Action::open)]={'K',hk::ctrl|hk::shift};
+        keys[keyIndex(hk::Action::copy_paths)]={};
+        require(hk::valid(keys) && !hk::lookup(keys,{'O',hk::ctrl}));
+        require(hk::parse(hk::serialize(keys))==keys);
+        auto conflicting=keys;conflicting[keyIndex(hk::Action::create)]=keys[keyIndex(hk::Action::open)];
+        require(!hk::valid(conflicting));
+        require(hk::parse("open=78,1\n")==hk::defaults());
+        require(hk::parse("open=999,1\n")==hk::defaults());
+        auto keyFile=fs::temp_directory_path()/(L"chaoszip-hotkeys-test-"+std::to_wstring(GetCurrentProcessId())+L".ini");
+        struct KeyCleanup{fs::path p;~KeyCleanup(){std::error_code ec;fs::remove(p,ec);}} keyCleanup{keyFile};
+        hk::save(keyFile,keys);require(hk::load(keyFile)==keys);
+        hk::save(keyFile,hk::defaults());require(hk::load(keyFile)==hk::defaults());
         namespace ap=chaoszip::appearance;
         auto prefs=ap::Preferences{};
         require(ap::valid(prefs));
