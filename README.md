@@ -63,7 +63,7 @@ engine-requested sibling volume files; it refuses traversal and reparse targets.
 Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
 options are not inferred from the presence of ISetProperties.
 It does not yet support creating or updating multi-volume archives, encrypted archive updates, advanced codec settings,
-shell registration, or file metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
+shell registration, or full filesystem metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
 an update succeeds. Existing entries are copied by the engine, not unpacked to disk.
@@ -133,4 +133,19 @@ refresh, add, rename, new folder, remove, extract selected/all, test, copy paths
 and properties. Mixed file/folder drag-and-drop offers create or add (and open
 for a single file). Rename and empty-folder creation use staged 7z/ZIP updates;
 implicit folder renames update all descendants. Existing encrypted and multi-volume
-archives remain read-only for edits. No automatic execution of archive entries.
+archives remain read-only for edits. No automatic execution of archive entries. Double-clicking a file offers opening a
+separate temporary copy in the Windows associated application after confirmation.
+Temporary external copies are marked with Internet-zone information when supported
+and retained after launch (external applications may still use them). Changes are not
+written back; users may remove the displayed temporary directory when finished.
+Open as nested archive uses a temporary copy and a read-only nested view; Up or
+Close returns to the parent archive. Nested temporary directories are cleaned up
+when leaving the nested view or on normal application exit.
+
+Creation supplies source timestamps and attributes to handlers. Extraction restores
+available timestamps and ordinary DOS read-only/hidden/archive attributes after
+publishing files; newly created explicit directories are restored after descendants.
+Existing directories and skipped files are not altered. Unsupported or failed
+metadata restoration is reported as a warning, not a failed payload extraction.
+ACLs, alternate streams and links are not restored. Temporary viewing copies omit
+metadata restoration intentionally.

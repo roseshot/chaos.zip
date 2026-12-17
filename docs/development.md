@@ -27,3 +27,6 @@ Large-file batch: streaming cancellation and byte counters, advisory disk/RAM te
 Prioritize complete everyday archive workflows before optional resource tuning,
 advanced visualization or shell integration. Basic interactions batch: rename,
 new folder, menus, keyboard shortcuts, properties, refresh/close, and mixed drag/drop.
+
+Basic workflows continued: temporary file opening, nested read-only archive views,
+parent navigation, timestamp and ordinary attribute preservation, regression tests.

@@ -17,12 +17,13 @@ struct Entry {
     bool directory{};
     uint64_t packed{};
     bool encrypted{};
+    std::optional<uint64_t> modified_time{}; // Windows FILETIME ticks.
 };
 enum class Phase { idle, scanning, collecting, listing, coding, publishing };
 enum class ProgressUnit { bytes, items, unknown };
 struct Progress {
     static constexpr uint64_t unknown_space=UINT64_MAX;
-    std::atomic<uint64_t> total{}, completed{}, read_bytes{}, written_bytes{};
+    std::atomic<uint64_t> total{}, completed{}, read_bytes{}, written_bytes{}, metadata_warnings{};
     std::atomic<uint64_t> free_space{unknown_space};
     std::atomic<Phase> phase{Phase::idle};
     std::atomic<ProgressUnit> unit{ProgressUnit::unknown};
@@ -47,6 +48,7 @@ struct ReadOptions {
     // Empty selection means all entries; explicit indices are sorted and deduplicated.
     std::span<const uint32_t> indices{};
     std::wstring format{}; // Empty means automatic detection.
+    bool restore_metadata=true;
 };
 // Format identities and extensions are supplied by the loaded engine, not a product whitelist.
 struct FormatInfo {

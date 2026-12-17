@@ -119,6 +119,43 @@ int main(int argc,char** argv){
             auto input=root/L"hello.txt",arc=root/L"sample.7z",out=root/L"output";
             {std::ofstream f(input,std::ios::binary);f<<"hello chaos";}
             Progress p;
+            // 2020-01-01 UTC, on a whole two-second ZIP timestamp boundary.
+            constexpr uint64_t timestamp=132223104000000000ull;
+            FILETIME stamp{static_cast<DWORD>(timestamp),static_cast<DWORD>(timestamp>>32)};
+            {auto file=CreateFileW(input.c_str(),FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+                require(file!=INVALID_HANDLE_VALUE);const bool ok=SetFileTime(file,nullptr,nullptr,&stamp)!=FALSE;CloseHandle(file);require(ok);}
+            auto metadataArc=root/L"metadata.7z";
+            create(metadataArc,std::array{input},p);
+            auto metadata=list(metadataArc,p);require(metadata.size()==1 && metadata.front().modified_time==timestamp);
+            auto metadataOut=root/L"metadata-out";extract(metadataArc,metadataOut,p);
+            WIN32_FILE_ATTRIBUTE_DATA restored{};
+            require(GetFileAttributesExW((metadataOut/L"hello.txt").c_str(),GetFileExInfoStandard,&restored));
+            require(((static_cast<uint64_t>(restored.ftLastWriteTime.dwHighDateTime)<<32)|restored.ftLastWriteTime.dwLowDateTime)==timestamp);
+            require(p.metadata_warnings==0);
+            auto metadataFolder=root/L"metadata-folder";
+            fs::create_directory(metadataFolder);
+            auto hidden=metadataFolder/L"hidden.txt";
+            {std::ofstream file(hidden);file<<"hidden";}
+            require(SetFileAttributesW(hidden.c_str(),FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_ARCHIVE));
+            {auto dir=CreateFileW(metadataFolder.c_str(),FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+                require(dir!=INVALID_HANDLE_VALUE);bool ok=SetFileTime(dir,nullptr,nullptr,&stamp)!=FALSE;CloseHandle(dir);require(ok);}
+            auto folderArc=root/L"folder-metadata.7z";
+            create(folderArc,std::array{metadataFolder},p);
+            auto folderOut=root/L"folder-metadata-out";
+            extract(folderArc,folderOut,p);
+            auto restoredFolder=folderOut/L"metadata-folder";
+            require(GetFileAttributesExW(restoredFolder.c_str(),GetFileExInfoStandard,&restored));
+            require(((static_cast<uint64_t>(restored.ftLastWriteTime.dwHighDateTime)<<32)|restored.ftLastWriteTime.dwLowDateTime)==timestamp);
+            require((GetFileAttributesW((restoredFolder/L"hidden.txt").c_str())&FILE_ATTRIBUTE_HIDDEN)!=0);
+            auto outer=root/L"nested.zip";
+            create(outer,std::array{metadataArc},p,Conflict::fail,CreateOptions{.format=L"zip"});
+            const auto outerListing=inspect(outer,p);
+            require(outerListing.entries.size()==1);
+            const std::array nestedSelection{uint32_t{0}};
+            auto nestedOut=root/L"nested-out";
+            extract(outer,nestedOut,p,Conflict::fail,ReadOptions{.indices=nestedSelection,.format=outerListing.format,.restore_metadata=false});
+            auto nested=inspect(nestedOut/L"metadata.7z",p);
+            require(nested.format==L"7z" && nested.entries.front().path==L"hello.txt");
             const auto available=formats();
             require(!available.empty());
             require(std::ranges::any_of(available,[](const FormatInfo& f){return f.name==L"7z" && f.readable && f.writable;}));

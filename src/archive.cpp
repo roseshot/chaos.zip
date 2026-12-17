@@ -29,7 +29,7 @@
 
 namespace chaoszip {
 void Progress::reset() noexcept {
-    total=0;completed=0;read_bytes=0;written_bytes=0;free_space=unknown_space;
+    total=0;completed=0;read_bytes=0;written_bytes=0;metadata_warnings=0;free_space=unknown_space;
     unit=ProgressUnit::unknown;phase=Phase::idle;cancel=false;
 }
 void Progress::begin(Phase value,ProgressUnit kind,uint64_t limit) noexcept {
@@ -213,10 +213,28 @@ uint64_t size_prop(IInArchive& a,UInt32 i,PROPID id){
     if(p.v.vt==VT_UI4)return p.v.ulVal;
     return 0;
 }
+std::optional<FILETIME> time_prop(IInArchive& a,UInt32 i,PROPID id){
+    Variant p;
+    if(a.GetProperty(i,id,&p.v)==S_OK && p.v.vt==VT_FILETIME)return p.v.filetime;
+    return std::nullopt;
+}
+struct Metadata {
+    std::optional<FILETIME> created,accessed,modified;
+    std::optional<DWORD> attributes;
+};
+Metadata archive_metadata(IInArchive& a,UInt32 i){
+    Metadata result{time_prop(a,i,kpidCTime),time_prop(a,i,kpidATime),time_prop(a,i,kpidMTime)};
+    Variant p;
+    if(a.GetProperty(i,kpidAttrib,&p.v)==S_OK && p.v.vt==VT_UI4)result.attributes=p.v.ulVal;
+    return result;
+}
 Entry entry(IInArchive& a,UInt32 i,std::wstring_view defaultName=L"content"){
     auto p=string_prop(a,i,kpidPath);if(p.empty())p=string_prop(a,i,kpidName);
     if(p.empty())p=defaultName;
-    return {std::move(p),size_prop(a,i,kpidSize),bool_prop(a,i,kpidIsDir),size_prop(a,i,kpidPackSize),bool_prop(a,i,kpidEncrypted)};
+    auto mtime=time_prop(a,i,kpidMTime);
+    std::optional<uint64_t> ticks;
+    if(mtime)ticks=(static_cast<uint64_t>(mtime->dwHighDateTime)<<32)|mtime->dwLowDateTime;
+    return {std::move(p),size_prop(a,i,kpidSize),bool_prop(a,i,kpidIsDir),size_prop(a,i,kpidPackSize),bool_prop(a,i,kpidEncrypted),ticks};
 }
 // The supplied password is scoped to one operation, never persisted by the application.
 struct PasswordContext {
@@ -553,6 +571,30 @@ fs::path temporary_sibling(const fs::path& path){
     wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name temporary file");
     return path.parent_path()/(std::format(L".chaoszip-{}.tmp",name));
 }
+// Restore only ordinary attributes, never link/device/reparse/security metadata.
+void restore_metadata(const fs::path& path,const Metadata& metadata,bool dir,Progress& progress) noexcept {
+    if(metadata.created||metadata.accessed||metadata.modified){
+        Handle file(CreateFileW(path.c_str(),FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+            OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|(dir?FILE_FLAG_BACKUP_SEMANTICS:0),nullptr));
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(file.h==INVALID_HANDLE_VALUE || !GetFileInformationByHandle(file.h,&info) ||
+           (info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) ||
+           !SetFileTime(file.h,metadata.created?&*metadata.created:nullptr,metadata.accessed?&*metadata.accessed:nullptr,
+                        metadata.modified?&*metadata.modified:nullptr))++progress.metadata_warnings;
+    }
+    if(metadata.attributes){
+        constexpr DWORD ordinary=FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_ARCHIVE;
+        auto attr=GetFileAttributesW(path.c_str());
+        if(attr==INVALID_FILE_ATTRIBUTES || (attr&FILE_ATTRIBUTE_REPARSE_POINT)){++progress.metadata_warnings;return;}
+        // Preserve other existing filesystem flags; only set ordinary DOS bits.
+        DWORD next=(attr&~(ordinary|FILE_ATTRIBUTE_NORMAL))|(*metadata.attributes&ordinary);
+        // SetFileAttributes cannot set directory/compression/sparse flags.
+        constexpr DWORD settable=FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_ARCHIVE|
+            FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_NOT_CONTENT_INDEXED|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_TEMPORARY;
+        next&=settable;
+        if(!SetFileAttributesW(path.c_str(),next?next:FILE_ATTRIBUTE_NORMAL))++progress.metadata_warnings;
+    }
+}
 struct StagedFile {
     fs::path temporary;
     fs::path destination;
@@ -561,12 +603,12 @@ struct StagedFile {
         stream.Attach(new Out(temporary,progress,access));
     }
     ~StagedFile(){stream.Reset();if(!temporary.empty())DeleteFileW(temporary.c_str());}
-    void commit(Conflict conflict){
+    bool commit(Conflict conflict){
         stream.Reset();
         auto attr=attributes(destination);
         if(attr!=INVALID_FILE_ATTRIBUTES){
             if(attr&FILE_ATTRIBUTE_DIRECTORY)throw std::runtime_error("Output conflicts with a directory");
-            if(conflict==Conflict::skip)return;
+            if(conflict==Conflict::skip)return false;
             if(conflict==Conflict::fail)throw std::runtime_error("Output already exists");
         }
         if(conflict==Conflict::rename && attr!=INVALID_FILE_ATTRIBUTES){
@@ -575,7 +617,7 @@ struct StagedFile {
             for(;;){
                 destination=original.parent_path()/(std::format(L"{} ({}){}",original.stem().wstring(),suffix++,original.extension().wstring()));
                 if(MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){
-                    temporary.clear();return;
+                    temporary.clear();return true;
                 }
                 auto error=GetLastError();
                 if(error!=ERROR_ALREADY_EXISTS && error!=ERROR_FILE_EXISTS)throw std::runtime_error("Cannot publish renamed output");
@@ -585,20 +627,24 @@ struct StagedFile {
         if(conflict==Conflict::replace)flags|=MOVEFILE_REPLACE_EXISTING;
         if(!MoveFileExW(temporary.c_str(),destination.c_str(),flags)){
             auto err=GetLastError();
-            if(conflict==Conflict::skip && (err==ERROR_ALREADY_EXISTS || err==ERROR_FILE_EXISTS))return;
+            if(conflict==Conflict::skip && (err==ERROR_ALREADY_EXISTS || err==ERROR_FILE_EXISTS))return false;
             throw std::runtime_error("Cannot publish output file");
         }
-        temporary.clear();
+        temporary.clear();return true;
     }
 };
 class Extract final:public Ref<Extract,IArchiveExtractCallback,&IID_IArchiveExtractCallback,ICryptoGetTextPassword>{
     IInArchive& arc_;fs::path root_;Progress& p_;bool testing_;
     Conflict conflict_;PasswordContext& password_;std::wstring defaultName_;
     std::unique_ptr<StagedFile> active_;
+    bool restore_;
+    Metadata active_metadata_;
+    std::set<fs::path> created_directories_;
+    std::map<fs::path,Metadata> directory_metadata_;
 public:
     bool error=false;
     HRESULT output_error=S_OK;
-    Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict,PasswordContext& password,std::wstring defaultName):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict),password_(password),defaultName_(std::move(defaultName)){}
+    Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict,PasswordContext& password,std::wstring defaultName,bool restore):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict),password_(password),defaultName_(std::move(defaultName)),restore_(restore){}
     HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override{return password_.get(out);}
     HRESULT STDMETHODCALLTYPE SetTotal(UInt64 n) noexcept override{return progress_total(p_,n);}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64* n) noexcept override{return progress_done(p_,n);}
@@ -612,15 +658,25 @@ public:
             auto e=entry(arc_,i,defaultName_);
             if(e.directory)while(!e.path.empty()&&(e.path.back()==L'/'||e.path.back()==L'\\'))e.path.pop_back();
             auto rel=safe_relative(e.path);auto parent=root_;
-            for(const auto& component:rel.parent_path()){parent/=component;directory(parent);}
+            for(const auto& component:rel.parent_path()){
+                parent/=component;
+                bool absent=attributes(parent)==INVALID_FILE_ATTRIBUTES;directory(parent);
+                if(absent)created_directories_.insert(parent);
+            }
             auto dest=root_/rel;
-            if(e.directory){directory(dest);return S_OK;}
+            if(e.directory){
+                bool absent=attributes(dest)==INVALID_FILE_ATTRIBUTES;directory(dest);
+                if(absent)created_directories_.insert(dest);
+                if(restore_ && created_directories_.contains(dest))directory_metadata_.insert_or_assign(dest,archive_metadata(arc_,i));
+                return S_OK;
+            }
             auto attr=attributes(dest);
             if(attr!=INVALID_FILE_ATTRIBUTES){
                 if(attr&FILE_ATTRIBUTE_DIRECTORY)return E_ACCESSDENIED;
                 if(conflict_==Conflict::skip)return S_OK;
                 if(conflict_==Conflict::fail)return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
             }
+            if(restore_)active_metadata_=archive_metadata(arc_,i);
             active_=std::make_unique<StagedFile>(dest,p_,AccessPattern::sequential);
             *out=active_->stream.Get();(*out)->AddRef();return S_OK;
         }catch(const std::system_error& e){output_error=HRESULT_FROM_WIN32(e.code().value());return output_error;}
@@ -630,12 +686,17 @@ public:
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{
         if(p_.cancel){active_.reset();return E_ABORT;}
         if(result!=NArchive::NExtract::NOperationResult::kOK){active_.reset();error=true;return E_FAIL;}
-        try{if(active_){active_->commit(conflict_);active_.reset();}return S_OK;}
+        try{if(active_){if(active_->commit(conflict_) && restore_)restore_metadata(active_->destination,active_metadata_,false,p_);active_.reset();}return S_OK;}
         catch(...){active_.reset();error=true;return E_FAIL;}
+    }
+    void finish_metadata(){
+        // Descendants precede parents; child creation no longer changes their times.
+        for(auto it=directory_metadata_.rbegin();it!=directory_metadata_.rend();++it)
+            restore_metadata(it->first,it->second,true,p_);
     }
 };
 constexpr UInt32 newItem=(std::numeric_limits<UInt32>::max)();
-struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;UInt32 old=newItem;bool renamed=false;};
+struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;UInt32 old=newItem;bool renamed=false;Metadata metadata{};};
 struct NameLess {
     bool operator()(const std::wstring& a,const std::wstring& b)const{
         return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
@@ -659,7 +720,10 @@ std::vector<Input> collect_inputs(const fs::path& dest,std::span<const fs::path>
         if(!names.insert(name).second)throw std::runtime_error("Duplicate archive path");
         if(files.size()==newItem)throw std::runtime_error("7-Zip item index capacity exceeded");
         bool dir=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
-        files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir});
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if(!GetFileAttributesExW(p.c_str(),GetFileExInfoStandard,&data))check(last_error(),"Read input attributes");
+        files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir,newItem,false,
+            Metadata{data.ftCreationTime,data.ftLastAccessTime,data.ftLastWriteTime,data.dwFileAttributes}});
         progress.completed=files.size();
         return dir;
     };
@@ -740,6 +804,10 @@ public:
         case kpidPath:if(!std::in_range<UINT>(f.name.size()))return E_INVALIDARG;value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
         case kpidIsDir:value->vt=VT_BOOL;value->boolVal=f.directory?VARIANT_TRUE:VARIANT_FALSE;break;
         case kpidSize:value->vt=VT_UI8;value->uhVal.QuadPart=f.size;break;
+        case kpidAttrib:if(f.metadata.attributes){value->vt=VT_UI4;value->ulVal=*f.metadata.attributes;}break;
+        case kpidCTime:if(f.metadata.created){value->vt=VT_FILETIME;value->filetime=*f.metadata.created;}break;
+        case kpidATime:if(f.metadata.accessed){value->vt=VT_FILETIME;value->filetime=*f.metadata.accessed;}break;
+        case kpidMTime:if(f.metadata.modified){value->vt=VT_FILETIME;value->filetime=*f.metadata.modified;}break;
         default:break;
         }return S_OK;
     }
@@ -764,12 +832,13 @@ void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool test
     }
     if(!testing)directory_tree(root);
     p.begin(Phase::coding,ProgressUnit::bytes);
-    auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict,password,s.default_name);
+    auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict,password,s.default_name,options.restore_metadata);
     ComPtr<IArchiveExtractCallback> cb;cb.Attach(callback);
     auto hr=s.arc->Extract(indices.empty()?nullptr:indices.data(),indices.empty()?static_cast<UInt32>(-1):static_cast<UInt32>(indices.size()),testing?1:0,cb.Get());
     if(callback->output_error!=S_OK)check(callback->output_error,"Create extracted file");
     check(hr,testing?"Test failed":"Extraction failed; partial output may remain");
     if(callback->error)throw std::runtime_error("Archive item failed");
+    if(!testing && !p.cancel)callback->finish_metadata();
 }
 }
 std::vector<FormatInfo> formats(){

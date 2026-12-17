@@ -29,7 +29,7 @@
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
 namespace {
-enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp};
+enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested};
 struct Revision {
     uintmax_t size{};
     fs::file_time_type modified{};
@@ -39,12 +39,25 @@ Revision revision(const fs::path& path){return {fs::file_size(path),fs::last_wri
 void check_revision(const fs::path& path,const Revision& expected){
     if(revision(path)!=expected)throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
 }
+struct ParentArchive {fs::path path;std::wstring format,directory,query;};
+struct TemporaryDirectory {
+    fs::path path;
+    explicit TemporaryDirectory(fs::path value):path(std::move(value)){}
+    TemporaryDirectory(const TemporaryDirectory&)=delete;
+    TemporaryDirectory& operator=(const TemporaryDirectory&)=delete;
+    ~TemporaryDirectory(){if(!path.empty()){std::error_code ec;fs::remove_all(path,ec);}}
+};
 struct State {
     HWND hwnd{},list{},status{},previous{},next{},up{},address{},search{},meter{},metrics{};
     HMENU menu{};
     std::array<HWND,7> buttons{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
     fs::path current,pendingPath;
+    std::vector<ParentArchive> parents;
+    std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
+    std::unique_ptr<TemporaryDirectory> pendingTemp;
+    fs::path pendingExternal;
+    enum class Transition { none, normal, nested, parent } transition=Transition::none;
     std::vector<Entry> entries,pending;
     std::vector<BrowserRow> rows,pendingRows;
     bool pendingView=false;
@@ -130,6 +143,7 @@ void paint(State& s){
             t->DrawText(L"chaos.zip",9,s.title.Get(),D2D1::RectF(20,12,width-20,48),brush.Get());
             brush->SetColor(s.dark?D2D1::ColorF(0xB5B5B5):D2D1::ColorF(0x555555));
             auto line=s.current.empty()?std::wstring(L"Native archive manager"):s.current.wstring();
+            if(!s.parents.empty())line=std::format(L"{}  >  {}  (nested, read-only)",s.parents.front().path.filename().wstring(),s.current.filename().wstring());
             t->DrawTextW(line.c_str(),static_cast<UINT32>(line.size()),s.subtitle.Get(),D2D1::RectF(20,50,width-20,78),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         if(t->EndDraw()==D2DERR_RECREATE_TARGET)s.target.Reset();
@@ -348,7 +362,7 @@ void publish_view(State& s){
     s.pageStart=0;
     auto address=s.directory.empty()?std::wstring(L"\\"):L"\\"+s.directory;
     SetWindowTextW(s.address,address.c_str());
-    EnableWindow(s.up,!s.busy&&!s.directory.empty());
+    EnableWindow(s.up,!s.busy&&(!s.directory.empty()||!s.parents.empty()));
     show_page(s);
 }
 void rebuild(State& s,std::wstring directory,std::wstring query,int column,bool descending){
@@ -369,37 +383,43 @@ std::vector<BrowserRow> selected_rows(State& s){
     return rows;
 }
 std::vector<uint32_t> selection(State& s){return selected_indices(s.entries,selected_rows(s));}
+void open_entry(State&,const BrowserRow&,bool nested);
 void open_folder(State& s,int item){
     if(s.busy||item<0)return;
     const auto index=s.pageStart+static_cast<size_t>(item);
-    if(index<s.rows.size()&&s.rows[index].directory)navigate(s,s.rows[index].path);
+    if(index<s.rows.size()){
+        if(s.rows[index].directory)navigate(s,s.rows[index].path);
+        else try{open_entry(s,s.rows[index],false);}catch(const std::exception& e){MessageBoxW(s.hwnd,wide(e.what()).c_str(),L"chaos.zip",MB_ICONERROR);}
+    }
 }
 void controls(State& s){
     const bool opened=!s.current.empty();
     EnableWindow(s.buttons[Open-Open],!s.busy);
     EnableWindow(s.buttons[Create-Open],!s.busy);
-    for(int id:{Add,Remove,Extract,Test})EnableWindow(s.buttons[id-Open],!s.busy&&opened);
+    for(int id:{Extract,Test})EnableWindow(s.buttons[id-Open],!s.busy&&opened);
+    for(int id:{Add,Remove})EnableWindow(s.buttons[id-Open],!s.busy&&opened&&s.parents.empty());
     EnableWindow(s.buttons[Cancel-Open],s.busy);
     EnableWindow(s.search,!s.busy&&opened);
     EnableWindow(s.list,!s.busy);
-    EnableWindow(s.up,!s.busy&&!s.directory.empty());
+    EnableWindow(s.up,!s.busy&&(!s.directory.empty()||!s.parents.empty()));
     EnableWindow(s.previous,!s.busy&&s.pageStart>0);
     EnableWindow(s.next,!s.busy&&s.pageStart+pageSize<s.rows.size());
     if(s.menu){
         for(int id:{Open,Create})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy?MF_ENABLED:MF_GRAYED));
-        for(int id:{Add,Remove,Extract,Test,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,Up})
+        for(int id:{Extract,Test,Refresh,CloseArchive,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,Up,OpenEntry,OpenNested})
             EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened?MF_ENABLED:MF_GRAYED));
+        for(int id:{Add,Remove,Rename,NewFolder})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened&&s.parents.empty()?MF_ENABLED:MF_GRAYED));
         EnableMenuItem(s.menu,Cancel,MF_BYCOMMAND|(s.busy?MF_ENABLED:MF_GRAYED));
         DrawMenuBar(s.hwnd);
     }
 }
-void load_pending(State& s,const fs::path& path,const ReadOptions& options={}){
+void load_pending(State& s,const fs::path& path,const ReadOptions& options={},const ParentArchive* parent=nullptr){
     auto stamp=revision(path);
     auto listing=chaoszip::inspect(path,s.progress,options);
     check_revision(path,stamp);
     const bool keep=(s.message==L"Updating archive" || s.message==L"Refreshing archive") && s.current==path;
-    auto directory=keep?s.directory:std::wstring{};
-    auto query=keep?s.query:std::wstring{};
+    auto directory=parent?parent->directory:keep?s.directory:std::wstring{};
+    auto query=parent?parent->query:keep?s.query:std::wstring{};
     auto rows=browse(listing.entries,BrowserOptions{.directory=directory,.query=query,.sort_column=s.sortColumn,.descending=s.descending,.progress=&s.progress});
     if(s.progress.cancel)throw std::runtime_error("Cancelled");
     s.pendingRows=std::move(rows);s.viewDirectory=std::move(directory);s.viewQuery=std::move(query);
@@ -410,7 +430,7 @@ void load_pending(State& s,const fs::path& path,const ReadOptions& options={}){
 void start(State& s,std::wstring text,Job job){
     if(s.busy)return;
     KillTimer(s.hwnd,2);
-    s.progress.reset();s.error.clear();s.done=false;s.pendingReady=false;s.pendingView=false;s.busy=true;s.message=std::move(text);
+    s.progress.reset();s.error.clear();s.done=false;s.pendingReady=false;s.pendingView=false;s.pendingTemp.reset();s.pendingExternal.clear();s.transition=State::Transition::none;s.busy=true;s.message=std::move(text);
     s.sampled=std::chrono::steady_clock::now();s.previousRead=s.previousWrite=s.previousDone=0;
     s.previousPhase=Phase::idle;s.previousUnit=ProgressUnit::unknown;s.readRate=s.writeRate=s.workRate=0;
     SendMessageW(s.meter,PBM_SETPOS,0,0);SetWindowTextW(s.metrics,L"");controls(s);
@@ -453,7 +473,53 @@ std::optional<OpenSelection> choose_archive(HWND hwnd){
 }
 void open_archive(State& s,fs::path path,std::wstring format={}){
     start(s,L"Reading archive",[&s,path=std::move(path),format=std::move(format)]{
-        load_pending(s,path,ReadOptions{.password=prompt_for(s.hwnd),.format=format});
+        load_pending(s,path,ReadOptions{.password=prompt_for(s.hwnd),.format=format});s.transition=State::Transition::normal;
+    });
+}
+std::unique_ptr<TemporaryDirectory> temporary_directory(){
+    GUID id{};if(FAILED(CoCreateGuid(&id)))throw std::runtime_error("Cannot generate temporary directory name");
+    wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name temporary directory");
+    auto path=fs::temp_directory_path()/(std::wstring(L"chaoszip-")+name);
+    auto result=std::make_unique<TemporaryDirectory>(fs::path{});
+    if(!CreateDirectoryW(path.c_str(),nullptr))throw std::runtime_error("Cannot create temporary directory");
+    result->path=std::move(path);
+    return result;
+}
+bool mark_internet_zone(const fs::path& path){
+    // Conservative provenance for files extracted from an arbitrary archive.
+    // Never disable the shell's own attachment/security checks.
+    auto stream=path.wstring()+L":Zone.Identifier";
+    HANDLE file=CreateFileW(stream.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    constexpr char zone[]="[ZoneTransfer]\r\nZoneId=3\r\n";
+    DWORD written{};
+    bool ok=WriteFile(file,zone,sizeof(zone)-1,&written,nullptr) && written==sizeof(zone)-1;
+    CloseHandle(file);return ok;
+}
+void open_entry(State& s,const BrowserRow& row,bool nested){
+    if(s.busy||row.directory||!row.index||*row.index>=s.entries.size())return;
+    if(!nested && MessageBoxW(s.hwnd,L"Open a temporary copy using the Windows associated application? Files from an untrusted archive may be unsafe. Changes are not written back.",L"Open archive entry",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
+    auto relative=safe_relative(s.entries[*row.index].path);
+    auto source=s.current;auto stamp=s.currentRevision;auto format=s.currentFormat;auto index=*row.index;
+    start(s,nested?L"Opening nested archive":L"Preparing file",[&s,source,stamp,format,index,relative=std::move(relative),nested]{
+        check_revision(source,stamp);
+        auto temp=temporary_directory();const std::array chosen{index};
+        chaoszip::extract(source,temp->path,s.progress,Conflict::fail,ReadOptions{
+            .password=prompt_for(s.hwnd),.indices=chosen,.format=format,.restore_metadata=false});
+        auto file=temp->path/relative;
+        if(!fs::is_regular_file(file))throw std::runtime_error("Archive entry did not produce a regular file");
+        if(s.progress.cancel)throw std::runtime_error("Cancelled");
+        if(nested){load_pending(s,file,ReadOptions{.password=prompt_for(s.hwnd)});s.transition=State::Transition::nested;}
+        else s.pendingExternal=std::move(file);
+        s.pendingTemp=std::move(temp);
+    });
+}
+void open_parent(State& s){
+    if(s.busy||s.parents.empty())return;
+    auto parent=s.parents.back();
+    start(s,L"Returning to parent archive",[&s,parent=std::move(parent)]{
+        load_pending(s,parent.path,ReadOptions{.password=prompt_for(s.hwnd),.format=parent.format},&parent);
+        s.transition=State::Transition::parent;
     });
 }
 void create_from(State& s,std::vector<fs::path> files){
@@ -471,11 +537,11 @@ void create_from(State& s,std::vector<fs::path> files){
                 ~Wipe(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
             } wipe{options.password};
             chaoszip::create(dest,files,s.progress,conflict,options);
-            load_pending(s,dest,ReadOptions{.password=[&options]{return options.password;},.format=options.format});
+            load_pending(s,dest,ReadOptions{.password=[&options]{return options.password;},.format=options.format});s.transition=State::Transition::normal;
         });
 }
 void add_from(State& s,std::vector<fs::path> files){
-    if(s.busy||s.current.empty()||files.empty())return;
+    if(s.busy||s.current.empty()||files.empty()||!s.parents.empty())return;
         int replace=MessageBoxW(s.hwnd,L"Replace existing files with the same archive path? Choose No to skip conflicts.",L"Add to archive",MB_YESNOCANCEL|MB_ICONQUESTION);
         if(replace==IDCANCEL)return;
         auto source=s.current;auto stamp=s.currentRevision;auto directory=s.directory;auto format=s.currentFormat;
@@ -486,11 +552,20 @@ void add_from(State& s,std::vector<fs::path> files){
             load_pending(s,source,ReadOptions{.format=format});
         });
 }
+std::wstring display_time(uint64_t ticks){
+    FILETIME ft{static_cast<DWORD>(ticks),static_cast<DWORD>(ticks>>32)};
+    SYSTEMTIME utc{},local{};
+    if(!FileTimeToSystemTime(&ft,&utc)||!SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local))return L"Unavailable";
+    return std::format(L"{:04}-{:02}-{:02} {:02}:{:02}:{:02}",local.wYear,local.wMonth,local.wDay,local.wHour,local.wMinute,local.wSecond);
+}
 void command(State& s,int id){
     if(id==Cancel){s.progress.cancel=true;return;}
     if(id==ExitApp){SendMessageW(s.hwnd,WM_CLOSE,0,0);return;}
     if(s.busy)return;
+    if(!s.parents.empty() && (id==Add||id==Remove||id==Rename||id==NewFolder))return;
+    if(id==OpenEntry||id==OpenNested){auto rows=selected_rows(s);if(rows.size()==1)open_entry(s,rows.front(),id==OpenNested);return;}
     if(id==CloseArchive){
+        if(!s.parents.empty()){open_parent(s);return;}
         KillTimer(s.hwnd,2);
         s.current.clear();s.currentFormat.clear();s.entries.clear();s.rows.clear();s.directory.clear();s.query.clear();s.pageStart=0;
         s.resetting=true;SetWindowTextW(s.search,L"");s.resetting=false;SetWindowTextW(s.address,L"\\");
@@ -543,14 +618,15 @@ void command(State& s,int id){
         auto text=std::format(L"Archive: {}\nFormat: {}\nArchive size: {} bytes\nEntries: {}",s.current.wstring(),s.currentFormat,s.currentRevision.size,s.entries.size());
         if(rows.size()==1){
             const auto& row=rows.front();text+=L"\n\nEntry: "+row.path;
-            if(row.index){const auto& entry=s.entries[*row.index];text+=std::format(L"\nSize: {} bytes\nPacked: {} bytes\nEncrypted: {}",entry.size,entry.packed,entry.encrypted?L"Yes":L"No");}
+            if(row.index){const auto& entry=s.entries[*row.index];text+=std::format(L"\nSize: {} bytes\nPacked: {} bytes\nEncrypted: {}",entry.size,entry.packed,entry.encrypted?L"Yes":L"No");
+                if(entry.modified_time)text+=L"\nModified (local): "+display_time(*entry.modified_time);}
             else text+=L"\nFolder (implicit)";
         }else if(!rows.empty())text+=std::format(L"\n\nSelected rows: {}",rows.size());
         MessageBoxW(s.hwnd,text.c_str(),L"Properties",MB_OK|MB_ICONINFORMATION);return;
     }
     if(id==PreviousPage && s.pageStart>=pageSize){s.pageStart-=pageSize;show_page(s);return;}
     if(id==NextPage && s.pageStart+pageSize<s.rows.size()){s.pageStart+=pageSize;show_page(s);return;}
-    if(id==Up){if(!s.directory.empty())navigate(s,parent_directory(s.directory));return;}
+    if(id==Up){if(!s.directory.empty())navigate(s,parent_directory(s.directory));else open_parent(s);return;}
     if(id==Open){if(auto chosen=choose_archive(s.hwnd))open_archive(s,std::move(chosen->path),std::move(chosen->format));}
     if(id==Create || (id==Add && !s.current.empty())){
         int choice=MessageBoxW(s.hwnd,L"Select folders? Choose No to select files.",id==Create?L"Create archive":L"Add to archive",MB_YESNOCANCEL|MB_ICONQUESTION);
@@ -607,10 +683,10 @@ void dropped(State& s,std::vector<fs::path> paths){
     if(s.current.empty()){create_from(s,std::move(paths));return;}
     std::vector<TASKDIALOG_BUTTON> buttons;
     if(singleFile)buttons.push_back({401,L"Open as archive"});
-    buttons.push_back({402,L"Create a new archive"});buttons.push_back({403,L"Add to current archive"});
+    buttons.push_back({402,L"Create a new archive"});if(s.parents.empty())buttons.push_back({403,L"Add to current archive"});
     TASKDIALOGCONFIG cfg{};cfg.cbSize=sizeof(cfg);cfg.hwndParent=s.hwnd;cfg.pszWindowTitle=L"chaos.zip";
     cfg.pszMainInstruction=L"What should happen to the dropped files?";
-    cfg.pButtons=buttons.data();cfg.cButtons=static_cast<UINT>(buttons.size());cfg.dwCommonButtons=TDCBF_CANCEL_BUTTON;cfg.nDefaultButton=singleFile?401:403;
+    cfg.pButtons=buttons.data();cfg.cButtons=static_cast<UINT>(buttons.size());cfg.dwCommonButtons=TDCBF_CANCEL_BUTTON;cfg.nDefaultButton=singleFile?401:s.parents.empty()?403:402;
     int choice=IDCANCEL;if(FAILED(TaskDialogIndirect(&cfg,&choice,nullptr,nullptr)))return;
     if(choice==401)open_archive(s,std::move(paths.front()));
     else if(choice==402)create_from(s,std::move(paths));
@@ -624,6 +700,9 @@ HMENU make_menu(){
     AppendMenuW(file,MF_SEPARATOR,0,nullptr);AppendMenuW(file,MF_STRING,Test,L"&Test archive");
     AppendMenuW(file,MF_STRING,Cancel,L"Cancel operation\tEsc");
     AppendMenuW(file,MF_SEPARATOR,0,nullptr);AppendMenuW(file,MF_STRING,ExitApp,L"E&xit");
+    AppendMenuW(edit,MF_STRING,OpenEntry,L"Open entry in associated app...");
+    AppendMenuW(edit,MF_STRING,OpenNested,L"Open entry as archive");
+    AppendMenuW(edit,MF_SEPARATOR,0,nullptr);
     AppendMenuW(edit,MF_STRING,Add,L"&Add files or folders...");
     AppendMenuW(edit,MF_STRING,NewFolder,L"New &folder...\tCtrl+Shift+N");
     AppendMenuW(edit,MF_STRING,Rename,L"&Rename...\tF2");
@@ -658,10 +737,12 @@ void context_menu(State& s,LPARAM lp){
     auto rows=selected_rows(s);auto menu=CreatePopupMenu();if(!menu)return;
     auto add=[&](int id,const wchar_t* label,bool enabled=true){AppendMenuW(menu,MF_STRING|(enabled?MF_ENABLED:MF_GRAYED),id,label);};
     add(EnterFolder,L"Open folder",rows.size()==1&&rows.front().directory);
+    add(OpenEntry,L"Open in associated app...",rows.size()==1&&!rows.front().directory);
+    add(OpenNested,L"Open as nested archive",rows.size()==1&&!rows.front().directory);
     add(ExtractSelected,L"Extract selected...",!rows.empty());add(ExtractAll,L"Extract all...");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    add(Add,L"Add files or folders...");add(NewFolder,L"New folder...");
-    add(Rename,L"Rename...",rows.size()==1);add(Remove,L"Remove",!rows.empty());
+    add(Add,L"Add files or folders...",s.parents.empty());add(NewFolder,L"New folder...",s.parents.empty());
+    add(Rename,L"Rename...",s.parents.empty()&&rows.size()==1);add(Remove,L"Remove",s.parents.empty()&&!rows.empty());
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     add(CopyPaths,L"Copy archive paths",!rows.empty());add(Properties,L"Properties");add(Refresh,L"Refresh");
     auto id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,s.hwnd,nullptr);
@@ -807,7 +888,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(h->idFrom==Entries && h->code==LVN_KEYDOWN && !s->busy){
             auto key=reinterpret_cast<NMLVKEYDOWN*>(lp)->wVKey;
             if(key==VK_RETURN)open_folder(*s,ListView_GetNextItem(s->list,-1,LVNI_FOCUSED));
-            if(key==VK_BACK)navigate(*s,parent_directory(s->directory));
+            if(key==VK_BACK)SendMessageW(hwnd,WM_COMMAND,Up,0);
             if(key==VK_DELETE)SendMessageW(hwnd,WM_COMMAND,Remove,0);
             if(key=='A' && (GetKeyState(VK_CONTROL)&0x8000))ListView_SetItemState(s->list,-1,LVIS_SELECTED,LVIS_SELECTED);
             return 0;
@@ -837,11 +918,33 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(s->closing){DestroyWindow(hwnd);return 0;}
             if(s->error.empty()){
                 if(s->pendingReady){
+                    if(s->transition==State::Transition::nested){
+                        s->parents.push_back({s->current,s->currentFormat,s->directory,s->query});
+                        s->nestedTemps.push_back(std::move(s->pendingTemp));
+                    }else if(s->transition==State::Transition::parent){
+                        s->parents.pop_back();
+                        s->nestedTemps.pop_back();
+                    }else if(s->transition==State::Transition::normal){
+                        s->parents.clear();s->nestedTemps.clear();
+                    }
                     s->current=std::move(s->pendingPath);s->currentRevision=s->pendingRevision;s->currentFormat=std::move(s->pendingFormat);s->entries=std::move(s->pending);
                 }
                 if(s->pendingView)publish_view(*s);else SetWindowTextW(s->status,L"Completed");
+                if(!s->pendingExternal.empty()){
+                    bool marked=mark_internet_zone(s->pendingExternal);
+                    if(marked || MessageBoxW(hwnd,L"The temporary file could not be marked with Windows Internet-zone information. Open anyway?",L"Open archive entry",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES){
+                        SHELLEXECUTEINFOW launch{};launch.cbSize=sizeof(launch);launch.hwnd=hwnd;launch.lpVerb=L"open";
+                        launch.lpFile=s->pendingExternal.c_str();launch.nShow=SW_SHOWNORMAL;
+                        if(ShellExecuteExW(&launch)){
+                            auto message=L"Temporary copy retained at "+s->pendingTemp->path.wstring();
+                            s->pendingTemp->path.clear();SetWindowTextW(s->status,message.c_str());
+                        }else MessageBoxW(hwnd,L"Windows could not open the extracted file.",L"chaos.zip",MB_ICONERROR);
+                    }
+                }
+                if(auto warnings=s->progress.metadata_warnings.load();warnings){auto msg=std::format(L"Completed with {} metadata restoration warnings.",warnings);SetWindowTextW(s->status,msg.c_str());}
+                s->pendingTemp.reset();s->pendingExternal.clear();
             }else{
-                s->pending.clear();s->pendingRows.clear();
+                s->pending.clear();s->pendingRows.clear();s->pendingTemp.reset();s->pendingExternal.clear();
                 s->resetting=true;SetWindowTextW(s->search,s->query.c_str());s->resetting=false;
                 SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");
                 if(!s->progress.cancel)MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);
