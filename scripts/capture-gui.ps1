@@ -27,6 +27,19 @@ public static class ChaosGui {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; public Point(int x,int y){X=x;Y=y;} }
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd,IntPtr rect,IntPtr region,uint flags);
+    public static bool IsUnobscured(IntPtr hwnd,Rect rect){
+        foreach(int x in new[]{rect.Left+12,(rect.Left+rect.Right)/2,rect.Right-12})
+            foreach(int y in new[]{rect.Top+12,(rect.Top+rect.Bottom)/2,rect.Bottom-12}){
+                IntPtr hit=WindowFromPoint(new Point(x,y));
+                if(hit!=hwnd && GetAncestor(hit,2)!=hwnd)return false;
+            }
+        return true;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -45,10 +58,23 @@ public static class ChaosGui {
             uint pid;GetWindowThreadProcessId(h,out pid);
             if(pid!=process || !IsWindowVisible(h))return true;
             var name=new StringBuilder(256);GetClassName(h,name,name.Capacity);
-            if(name.ToString()==cls && (title==null || Title(h)==title)){result=h;return false;}
+            if(name.ToString()==cls && (String.IsNullOrEmpty(title) || Title(h)==title)){result=h;return false;}
             return true;
         },IntPtr.Zero);
         return result;
+    }
+    public static string Describe(uint process) {
+        var output=new StringBuilder();
+        EnumWindows((h,l)=>{
+            uint pid;GetWindowThreadProcessId(h,out pid);
+            if(pid!=process)return true;
+            var name=new StringBuilder(256);GetClassName(h,name,name.Capacity);
+            Rect rect;GetWindowRect(h,out rect);
+            output.AppendLine(String.Format("hwnd=0x{0:X} visible={1} enabled={2} class={3} title={4} bounds={5},{6},{7},{8}",
+                h.ToInt64(),IsWindowVisible(h),IsWindowEnabled(h),name,Title(h),rect.Left,rect.Top,rect.Right,rect.Bottom));
+            return true;
+        },IntPtr.Zero);
+        return output.Length==0?"No top-level windows on the capture thread's desktop.":output.ToString();
     }
     public static uint MenuCommand(IntPtr menu,string label) {
         for(int i=0;i<GetMenuItemCount(menu);i++){
@@ -68,7 +94,7 @@ public static class ChaosGui {
 '@
 [void][ChaosGui]::SetProcessDpiAwarenessContext([IntPtr](-4))
 function Wait-Until([scriptblock]$Condition, [string]$Description) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         $value = & $Condition
         if ($value) { return $value }
@@ -90,9 +116,13 @@ function Test-Image([Drawing.Bitmap]$Bitmap) {
 }
 function Save-Window([IntPtr]$Window,[string]$Name) {
     if ($Window -eq [IntPtr]::Zero -or -not [ChaosGui]::IsWindowVisible($Window)) { throw "Window missing: $Name" }
-    [void][ChaosGui]::SetForegroundWindow($Window)
+    [void][ChaosGui]::ShowWindowAsync($Window,5)
+    [void][ChaosGui]::SetWindowPos($Window,[IntPtr](-1),0,0,0,0,0x53)
+    $activated = [ChaosGui]::SetForegroundWindow($Window)
+    [void][ChaosGui]::RedrawWindow($Window,[IntPtr]::Zero,[IntPtr]::Zero,0x185)
     [void][ChaosGui]::DwmFlush()
     Start-Sleep -Milliseconds 400
+    Write-Host "Capture $Name (foreground activation: $activated)"
     $rect = [ChaosGui+Rect]::new()
     if (-not [ChaosGui]::GetWindowRect($Window,[ref]$rect)) { throw 'GetWindowRect failed' }
     $w = $rect.Right-$rect.Left; $h = $rect.Bottom-$rect.Top
@@ -100,22 +130,33 @@ function Save-Window([IntPtr]$Window,[string]$Name) {
     $bitmap = [Drawing.Bitmap]::new($w,$h,[Drawing.Imaging.PixelFormat]::Format32bppRgb)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
-        $dc = $graphics.GetHdc()
-        try { $ok = [ChaosGui]::PrintWindow($Window,$dc,2) }
-        finally { $graphics.ReleaseHdc($dc) }
-        if (-not $ok -or -not (Test-Image $bitmap)) {
-            # Only crop the actual foreground application window; never capture
-            # the entire desktop or a different application's window.
-            if ([ChaosGui]::GetForegroundWindow() -ne $Window -or
-                $rect.Left -lt 0 -or $rect.Top -lt 0 -or
-                $rect.Right -gt [ChaosGui]::GetSystemMetrics(0) -or
-                $rect.Bottom -gt [ChaosGui]::GetSystemMetrics(1)) { throw "No usable window capture for $Name" }
-            $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,[Drawing.Size]::new($w,$h))
-            if (-not (Test-Image $bitmap)) { throw "Blank window capture: $Name" }
+        # Prefer an unobscured screen crop. ARM64 foreground activation can
+        # fail even when the window exists on an interactive desktop.
+        $method = ''
+        if ($rect.Left -ge 0 -and $rect.Top -ge 0 -and
+            $rect.Right -le [ChaosGui]::GetSystemMetrics(0) -and
+            $rect.Bottom -le [ChaosGui]::GetSystemMetrics(1) -and
+            [ChaosGui]::IsUnobscured($Window,$rect)) {
+            try {
+                $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,[Drawing.Size]::new($w,$h))
+                if (Test-Image $bitmap) { $method = 'screen crop' }
+            } catch { Write-Host "Screen copy unavailable: $($_.Exception.Message)" }
         }
+        if (-not $method) {
+            $graphics.Clear([Drawing.Color]::Black)
+            $dc = $graphics.GetHdc()
+            try { $ok = [ChaosGui]::PrintWindow($Window,$dc,2) }
+            finally { $graphics.ReleaseHdc($dc) }
+            if ($ok -and (Test-Image $bitmap)) { $method = 'PrintWindow' }
+        }
+        if (-not $method) { throw "No nonblank, application-owned capture for $Name" }
+        Write-Host "Capture method: $method"
         $bitmap.Save((Join-Path $out $Name),[Drawing.Imaging.ImageFormat]::Png)
         Write-Host "Captured $Name ($w x $h)"
-    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    } finally {
+        $graphics.Dispose(); $bitmap.Dispose()
+        [void][ChaosGui]::SetWindowPos($Window,[IntPtr](-2),0,0,0,0,0x13)
+    }
 }
 function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
     $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
@@ -145,14 +186,17 @@ try {
         [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
         try {
+            Write-Host "Application PID $($process.Id), session $($process.SessionId); capture session $([Diagnostics.Process]::GetCurrentProcess().SessionId), interactive=$([Environment]::UserInteractive)"
             $main = Wait-Until {
                 if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
-                $h=[ChaosGui]::Find($process.Id,'chaoszip.Main',$null)
+                $h=[ChaosGui]::Find($process.Id,'chaoszip.Main','chaos.zip')
                 if($h -ne [IntPtr]::Zero){$h}
             } 'application main window'
+            Write-Host ([ChaosGui]::Describe($process.Id))
             $list = [ChaosGui]::GetDlgItem($main,107)
             if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
             [void](Wait-Until { [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'archive fixture loaded')
+            Write-Host "Fixture entry count: $([ChaosGui]::ListCount($list))"
             $width = [Math]::Min(1100,[ChaosGui]::GetSystemMetrics(0)-40)
             $height = [Math]::Min(700,[ChaosGui]::GetSystemMetrics(1)-70)
             if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
@@ -161,6 +205,9 @@ try {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
             }
+        } catch {
+            Write-Host ([ChaosGui]::Describe($process.Id))
+            throw
         } finally {
             if (-not $process.HasExited) {
                 [void]$process.CloseMainWindow()
