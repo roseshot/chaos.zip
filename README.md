@@ -205,3 +205,14 @@ application creates the file on the first successful settings save.
 Only the current UTF-8 INI layout is supported. This is a breaking configuration
 reset: no previous formats are read, converted or removed automatically.
 No persistent backup or separate per-feature config is created by normal saves.
+
+### GUI screenshots
+
+The independent [GUI screenshots workflow](.github/workflows/screenshots.yml)
+builds and runs the actual ARM64 application on Windows 11 25H2. It captures a
+synthetic ZIP fixture in light and dark mode, plus the Appearance and Keyboard
+shortcuts dialogs. Images are committed to [screenshots/](screenshots/) on main;
+no Actions Artifacts are used. Run manually via Actions → GUI screenshots, or
+on source/UI changes. A stale run does not overwrite newer source screenshots.
+Capture failures do not publish placeholder images. The runner must expose a
+usable desktop/window capture surface; screenshots are not a GUI test suite.
