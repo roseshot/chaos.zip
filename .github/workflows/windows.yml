@@ -19,7 +19,7 @@ jobs:
             engine: 7z2606-arm64.exe
             engine_sha256: 036a00d478ef81f4b4b85fb37b0f934d558341f3f51aa7d36d2a26454740e625
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Get current CMake

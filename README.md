@@ -12,7 +12,7 @@ with Desktop development with C++, a current Windows SDK, CMake 3.25+ and Git.
 C++26 is the required language mode (MSVC /std:c++latest); use current compiler
 and standard-library support, and prefer modern standard facilities where implemented.
 C++26 is still a draft; no claim of full compiler conformance is made.
-CI uses CMake 4.5.1, the current Windows runner toolchain and checkout v7.0.1.
+CI uses CMake 4.5.1, the current Windows runner toolchain and checkout v7.
 CI builds and tests locally on the runner; no Actions artifacts are uploaded or downloaded.
 The build fetches SHA-256-pinned official 7-Zip 26.06 source headers unless
 SEVENZIP_SOURCE_DIR is supplied. Override SEVENZIP_SOURCE_URL and
