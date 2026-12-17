@@ -352,3 +352,17 @@ itself remains portable and runs without registry changes unless requested.
 Registry entries represent OS shell registration, not application preferences;
 chaoszip.ini remains the sole configuration file. No elevation, background
 service, COM shell extension, or packaged runtime is installed.
+
+### Explorer quick actions
+
+Re-register selected archive extensions to enable Extract here and Extract to folder
+in the classic Windows context menu. The optional compression checkbox adds Compress
+to 7z / ZIP for files and filesystem directories. These commands take one selected
+item, start a separate progress window (even in single-instance browsing mode), and
+use the existing engine, password prompts and cancellation. Extract here auto-renames
+conflicting regular files; directory/file conflicts can fail. Extract to folder creates
+a new sibling `<archive>.extracted` directory with a numeric suffix on collision.
+Compression appends `.7z` or `.zip` to the source name and chooses an unused sibling
+name without replacing existing archives. Failed/cancelled extraction may leave
+completed output files. Re-register to change the context menus; removing registration
+removes the quick actions as well. No additional configuration file or shell DLL.

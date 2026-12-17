@@ -1,6 +1,7 @@
 #include "archive/archive.hpp"
 #include "model/browser.hpp"
 #include "model/export.hpp"
+#include "model/quick_archive.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -32,6 +33,35 @@ void roundtrip() {
         f << "hello chaos";
     }
     Progress p;
+    {
+        using enum shell::QuickAction;
+        auto fixture = root / L"quick";
+        fs::create_directory(fixture);
+        auto item = fixture / L"中文 file.txt";
+        std::ofstream(item) << "original";
+        const auto archive7z = model::quick_archive({compress_7z, item}, p);
+        require(archive7z.filename() == L"中文 file.txt.7z");
+        const auto duplicate = model::quick_archive({compress_7z, item}, p);
+        require(duplicate != archive7z && fs::exists(archive7z) && fs::exists(duplicate));
+        const auto archiveZip = model::quick_archive({compress_zip, item}, p);
+        require(archiveZip.filename() == L"中文 file.txt.zip");
+        const auto extracted = model::quick_archive({extract_folder, archiveZip}, p);
+        require(fs::is_regular_file(extracted / item.filename()));
+        const auto again = model::quick_archive({extract_folder, archiveZip}, p);
+        require(again != extracted && fs::is_regular_file(again / item.filename()));
+        require(model::quick_archive({extract_here, archive7z}, p) == fixture);
+        require(fs::is_regular_file(fixture / L"中文 file (1).txt"));
+        std::string content;
+        std::ifstream(item) >> content;
+        require(content == "original");
+        const auto dir = fixture / L"folder";
+        fs::create_directory(dir);
+        std::ofstream(dir / L"a.txt") << "a";
+        const auto dirArchive = model::quick_archive({compress_zip, dir}, p);
+        const auto dirOut = model::quick_archive({extract_folder, dirArchive}, p);
+        require(fs::is_regular_file(dirOut / L"folder" / L"a.txt"));
+        p.reset();
+    }
     // 2020-01-01 UTC, on a whole two-second ZIP timestamp boundary.
     constexpr uint64_t timestamp = 132223104000000000ull;
     FILETIME stamp{static_cast<DWORD>(timestamp), static_cast<DWORD>(timestamp >> 32)};

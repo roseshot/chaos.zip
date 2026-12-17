@@ -1,4 +1,5 @@
 #include "platform/associations.hpp"
+#include "platform/shell_request.hpp"
 #include "test_support.hpp"
 #include <Windows.h>
 #include <objbase.h>
@@ -53,6 +54,17 @@ struct IsolatedRegistry {
 void shell_associations() {
     const std::array<std::wstring, 10> raw{L"ZIP", L".zip", L"7Z", L"001", L"tar", L".", L"*", L"a\\b", L"../bad", L""};
     require(shell::normalize_extensions(raw) == std::vector<std::wstring>{L".001", L".7z", L".tar", L".zip"});
+    using namespace std::literals;
+    auto request = shell::parse_quick(std::array{L"--shell-extract-folder"sv, L"C:\\archive space\\中文.7z"sv});
+    require(request && request->action == shell::QuickAction::extract_folder &&
+            request->source == std::filesystem::path(L"C:\\archive space\\中文.7z"));
+    require(!shell::parse_quick(std::array{L"C:\\a.zip"sv}));
+    for (const auto& args : {std::array{L"--shell-unknown"sv, L"C:\\a.zip"sv},
+                             std::array{L"--shell-compress-7z"sv, L"relative.txt"sv}}) {
+        bool rejected = false;
+        try { (void)shell::parse_quick(args); } catch (...) { rejected = true; }
+        require(rejected);
+    }
     IsolatedRegistry test;
     constexpr auto zip = L"Software\\Classes\\.zip";
     constexpr auto zipOpen = L"Software\\Classes\\.zip\\OpenWithProgids";
@@ -68,7 +80,7 @@ void shell_associations() {
     require(shell::registered(test.root).extensions.empty());
     const std::filesystem::path exe = L"C:\\Portable Folder\\chaos.zip.exe";
     const std::array<std::wstring, 2> first{L".zip", L".7z"};
-    shell::register_types(exe, first, test.root);
+    shell::register_types(exe, first, test.root, true);
     const auto registered = shell::registered(test.root);
     require(registered.executable == exe && registered.extensions == std::vector<std::wstring>{L".7z", L".zip"});
     require(test.equals(zip, nullptr, L"Other.Zip"));
@@ -81,15 +93,28 @@ void shell_associations() {
                         L"chaoszip.Archive"));
     require(test.equals(apps, L"chaos.zip", L"Software\\Classes\\chaoszip.Archive\\Capabilities"));
     require(test.exists(zipVerb) && test.exists(zipOther));
+    require(registered.quick_compress);
+    require(test.equals(L"Software\\Classes\\SystemFileAssociations\\.zip\\shell\\chaoszip.ExtractHere\\command",
+                        nullptr, L"\"C:\\Portable Folder\\chaos.zip.exe\" --shell-extract-here \"%1\""));
+    require(test.equals(L"Software\\Classes\\*\\shell\\chaoszip.Compress7z\\command",
+                        nullptr, L"\"C:\\Portable Folder\\chaos.zip.exe\" --shell-compress-7z \"%1\""));
+    require(test.exists(L"Software\\Classes\\Directory\\shell\\chaoszip.CompressZip"));
     const std::array<std::wstring, 1> next{L".tar"};
     const std::filesystem::path moved = L"C:\\New Location\\chaos.zip.exe";
     shell::register_types(moved, next, test.root);
     require(shell::registered(test.root).executable == moved);
+    require(!shell::registered(test.root).quick_compress);
+    require(!test.exists(L"Software\\Classes\\*\\shell\\chaoszip.Compress7z"));
+    require(!test.exists(L"Software\\Classes\\Directory\\shell\\chaoszip.CompressZip"));
+    require(!test.exists(L"Software\\Classes\\SystemFileAssociations\\.zip\\shell\\chaoszip.ExtractHere"));
     require(shell::registered(test.root).extensions == std::vector<std::wstring>{L".tar"});
     require(!test.exists(zipVerb) && !test.equals(zipOpen, L"chaoszip.Archive", L""));
     require(test.equals(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.Open\\command", nullptr,
                         L"\"C:\\New Location\\chaos.zip.exe\" \"%1\""));
+    shell::register_types(moved, next, test.root, true);
     shell::unregister_types(test.root);
+    require(!test.exists(L"Software\\Classes\\Directory\\shell\\chaoszip.CompressZip"));
+    require(!test.exists(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.ExtractFolder"));
     shell::unregister_types(test.root); // idempotent
     require(!test.exists(L"Software\\Classes\\chaoszip.Archive"));
     require(!test.exists(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.Open"));

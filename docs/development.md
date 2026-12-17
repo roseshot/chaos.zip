@@ -90,3 +90,7 @@ stream/async drag-out remain follow-up work.
 Optional per-user Windows Shell registration: selected upstream extensions,
 OpenWithProgids, static Explorer verb, RegisteredApplications/Capabilities,
 Windows Default apps URI, relocation and removal, and isolated registry tests.
+
+Explorer quick action batch: static single-selection Extract here / folder and optional
+Compress 7z / ZIP, strict command-line parsing, collision-safe output selection,
+existing task progress and password flow, registry and archive regression tests.

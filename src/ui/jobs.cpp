@@ -217,7 +217,7 @@ void poll_job(State& state) {
             if (s->result.pendingView)
                 publish_view(*s);
             else
-                SetWindowTextW(s->window.status, L"Completed");
+                SetWindowTextW(s->window.status, s->result.completionMessage.empty() ? L"Completed" : s->result.completionMessage.c_str());
             if (s->result.pendingReady)
                 sync_tabs(*s);
             if (!s->result.pendingExternal.empty()) {

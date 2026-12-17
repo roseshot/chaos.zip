@@ -1,4 +1,5 @@
 #include "ui/window.hpp"
+#include "ui/quick_actions.hpp"
 #include "platform/security.hpp"
 #include "ui/commands.hpp"
 #include "dialogs.h"
@@ -55,11 +56,13 @@ int run(HINSTANCE instance, int show) {
         return 1;
     }
     inst::Request request;
+    std::optional<shell::QuickRequest> quick;
     try {
         if (s.executable.empty())
             throw std::runtime_error("Cannot locate executable");
-        request = startup_request();
-        s.singleInstance = s.settings.values().single_instance;
+        quick = shell::startup_quick();
+        if (!quick) request = startup_request();
+        s.singleInstance = !quick && s.settings.values().single_instance;
         if (s.singleInstance) {
             s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
             if (!s.coordinator->acquire_or_forward(request, s.executable))
@@ -109,6 +112,12 @@ int run(HINSTANCE instance, int show) {
     if (s.settings.load_failed())
         MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
                     L"chaos.zip configuration", MB_ICONWARNING);
+    if (quick) {
+        try { start_quick_action(s, std::move(*quick)); }
+        catch (const std::exception& e) {
+            MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        }
+    }
     if (!request.paths.empty()) {
         s.openRequests.push_back(std::move(request));
         if (!SetTimer(hwnd, 3, 150, nullptr)) {

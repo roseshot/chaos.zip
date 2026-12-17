@@ -15,9 +15,12 @@ struct Dialog {
     std::vector<std::wstring> available;
     shell::Registration current;
     bool engineAvailable = true;
+    bool quickWriters = false;
 };
 void refresh(HWND hwnd, Dialog& dialog) {
     dialog.current = shell::registered();
+    CheckDlgButton(hwnd, IDC_SHELL_COMPRESS, dialog.current.quick_compress ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(hwnd, IDC_SHELL_COMPRESS), dialog.quickWriters);
     const auto list = GetDlgItem(hwnd, IDC_SHELL_EXTENSIONS);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     auto extensions = dialog.available;
@@ -95,7 +98,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                             L"Shell integration", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return TRUE;
             try {
-                shell::register_types(dialog->state.executable, selected);
+                shell::register_types(dialog->state.executable, selected, HKEY_CURRENT_USER,
+                    dialog->quickWriters && IsDlgButtonChecked(hwnd, IDC_SHELL_COMPRESS) == BST_CHECKED);
             } catch (...) {
                 shell::notify_associations();
                 throw;
@@ -141,9 +145,16 @@ void show_shell_settings(State& s) {
     Dialog dialog{s};
     try {
         std::vector<std::wstring> extensions;
-        for (const auto& format : chaoszip::formats())
+        bool seven = false, zip = false;
+        for (const auto& format : chaoszip::formats()) {
             if (format.readable)
                 extensions.insert(extensions.end(), format.extensions.begin(), format.extensions.end());
+            if (format.writable) {
+                seven = seven || CompareStringOrdinal(format.name.c_str(), -1, L"7z", -1, TRUE) == CSTR_EQUAL;
+                zip = zip || CompareStringOrdinal(format.name.c_str(), -1, L"zip", -1, TRUE) == CSTR_EQUAL;
+            }
+        }
+        dialog.quickWriters = seven && zip;
         dialog.available = shell::normalize_extensions(extensions);
     } catch (...) {
         dialog.engineAvailable = false;

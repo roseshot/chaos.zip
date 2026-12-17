@@ -4,6 +4,7 @@
 namespace chaoszip::ui {
 // Written by the worker; consumed by the UI only after task.join().
 struct PendingResult {
+    std::wstring completionMessage;
     fs::path pendingPath;
     std::unique_ptr<model::TemporaryDirectory> pendingTemp;
     fs::path pendingExternal;

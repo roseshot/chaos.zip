@@ -53,3 +53,8 @@ UI shell_settings dialog. Registration reads upstream format extensions, writes
 only namespaced HKCU metadata and never edits system defaults. Isolated tests
 use a temporary registry root to verify update/removal and preservation of
 unrelated handlers. GUI capture opens the dialog without applying changes.
+
+Explorer quick actions use a separate explicit startup request (platform/shell_request),
+model/quick_archive for non-overwriting output selection and engine invocation, and
+ui/quick_actions for the existing worker/progress/password flow. Quick jobs do not
+travel through the file-open IPC channel.

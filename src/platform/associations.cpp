@@ -1,5 +1,6 @@
 #include "platform/associations.hpp"
 #include "platform/instance.hpp"
+#include "platform/shell_request.hpp"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -86,8 +87,23 @@ void erase_tree(HKEY root, const std::wstring& path) {
     if (!missing(code))
         check(code);
 }
-std::wstring verb(const std::wstring& ext) {
-    return std::wstring(classes) + L"SystemFileAssociations\\" + ext + L"\\shell\\chaoszip.Open";
+std::wstring verb(const std::wstring& ext, std::wstring_view name = L"chaoszip.Open") {
+    return std::wstring(classes) + L"SystemFileAssociations\\" + ext + L"\\shell\\" + std::wstring(name);
+}
+std::wstring compress_verb(std::wstring_view type, std::wstring_view name) {
+    return std::wstring(classes) + std::wstring(type) + L"\\shell\\" + std::wstring(name);
+}
+void write_verb(HKEY root, const std::wstring& path, const std::wstring& label,
+                const std::wstring& icon, const std::wstring& command) {
+    put(root, path, L"MUIVerb", label);
+    put(root, path, L"Icon", icon);
+    put(root, path, L"MultiSelectModel", L"Single");
+    put(root, path + L"\\command", nullptr, command);
+}
+void remove_compression(HKEY root) {
+    for (auto type : {L"*", L"Directory"})
+        for (auto name : {L"chaoszip.Compress7z", L"chaoszip.CompressZip"})
+            erase_tree(root, compress_verb(type, name));
 }
 std::wstring open_with(const std::wstring& ext) {
     return std::wstring(classes) + ext + L"\\OpenWithProgids";
@@ -116,6 +132,8 @@ std::vector<std::wstring> split(std::wstring_view input) {
 void remove_extension(HKEY root, const std::wstring& ext) {
     erase_value(root, open_with(ext), progId);
     erase_tree(root, verb(ext));
+    erase_tree(root, verb(ext, L"chaoszip.ExtractHere"));
+    erase_tree(root, verb(ext, L"chaoszip.ExtractFolder"));
     erase_value(root, associations, ext.c_str());
 }
 }
@@ -138,9 +156,10 @@ std::vector<std::wstring> normalize_extensions(std::span<const std::wstring> ext
     return {unique.begin(), unique.end()};
 }
 Registration registered(HKEY root) {
-    return {read(root, metadata, L"Executable"), normalize_extensions(split(read(root, metadata, L"Extensions")))};
+    return {read(root, metadata, L"Executable"), normalize_extensions(split(read(root, metadata, L"Extensions"))),
+            read(root, metadata, L"QuickCompress") == L"1"};
 }
-void register_types(const std::filesystem::path& executable, std::span<const std::wstring> extensions, HKEY root) {
+void register_types(const std::filesystem::path& executable, std::span<const std::wstring> extensions, HKEY root, bool quick_compress) {
     if (!executable.is_absolute() || executable.native().find(L'"') != std::wstring::npos ||
         executable.native().find(L'\0') != std::wstring::npos)
         throw std::invalid_argument("Invalid executable path");
@@ -157,6 +176,9 @@ void register_types(const std::filesystem::path& executable, std::span<const std
     put(root, metadata, L"Executable", executable.native());
     auto command = instance::quote(executable.native()) + L" \"%1\"";
     auto icon = instance::quote(executable.native()) + L",0";
+    auto action_command = [&](QuickAction action) {
+        return instance::quote(executable.native()) + L" " + std::wstring(argument(action)) + L" \"%1\"";
+    };
     put(root, appKey, nullptr, L"chaos.zip archive");
     put(root, std::wstring(appKey) + L"\\DefaultIcon", nullptr, icon);
     put(root, std::wstring(appKey) + L"\\shell", nullptr, L"open");
@@ -168,15 +190,24 @@ void register_types(const std::filesystem::path& executable, std::span<const std
         put(root, associations, ext.c_str(), progId);
         // OpenWithProgids accepts an empty REG_SZ or REG_NONE value.
         put(root, open_with(ext), progId, L"");
-        auto path = verb(ext);
-        put(root, path, L"MUIVerb", L"Open with chaos.zip");
-        put(root, path, L"Icon", icon);
-        put(root, path, L"MultiSelectModel", L"Single");
-        put(root, path + L"\\command", nullptr, command);
+        write_verb(root, verb(ext), L"Open with chaos.zip", icon, command);
+        write_verb(root, verb(ext, L"chaoszip.ExtractHere"), L"chaos.zip - Extract here", icon,
+                   action_command(QuickAction::extract_here));
+        write_verb(root, verb(ext, L"chaoszip.ExtractFolder"), L"chaos.zip - Extract to folder", icon,
+                   action_command(QuickAction::extract_folder));
     }
     for (const auto& ext : previous.extensions)
         if (!std::ranges::binary_search(selected, ext))
             remove_extension(root, ext);
+    if (quick_compress) {
+        for (auto type : {L"*", L"Directory"}) {
+            write_verb(root, compress_verb(type, L"chaoszip.Compress7z"), L"chaos.zip - Compress to 7z", icon,
+                       action_command(QuickAction::compress_7z));
+            write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), L"chaos.zip - Compress to ZIP", icon,
+                       action_command(QuickAction::compress_zip));
+        }
+    } else remove_compression(root);
+    put(root, metadata, L"QuickCompress", quick_compress ? L"1" : L"0");
     put(root, registeredApps, appName, capabilities);
     put(root, metadata, L"Extensions", joined(selected));
 }
@@ -186,6 +217,7 @@ void unregister_types(HKEY root) {
         return;
     for (const auto& ext : current.extensions)
         remove_extension(root, ext);
+    remove_compression(root);
     if (read(root, registeredApps, appName) == capabilities)
         erase_value(root, registeredApps, appName);
     erase_tree(root, appKey);
