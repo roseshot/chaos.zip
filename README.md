@@ -282,3 +282,11 @@ The normal Windows message-integrity rules remain in force. Unavailable or hung
 receivers report an error rather than silently opening a duplicate. Independent
 portable copies at different paths are not merged. The GUI workflow tests both
 cross-process modes using a disposable installation and Unicode archive names.
+
+### Human-readable sizes
+
+Size and Packed columns use B, KiB, MiB, GiB, TiB, PiB or EiB automatically.
+Binary multiples use one decimal; byte counts below 1024 remain integers.
+Properties retains exact bytes alongside the readable size. Sorting and the
+archive engine continue to use original 64-bit byte counts. Transfer rates,
+free space and memory hints use the same unit conventions.

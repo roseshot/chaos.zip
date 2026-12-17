@@ -2,6 +2,7 @@
 #include "browser.hpp"
 #include "config.hpp"
 #include "security.hpp"
+#include "size_text.hpp"
 #include "instance.hpp"
 #include "dialogs.h"
 #include <Windows.h>
@@ -532,11 +533,11 @@ std::wstring cell_text(const State& s, size_t index, int column) {
     case 0:
         return row.name;
     case 1:
-        return e && !row.directory ? std::to_wstring(e->size) : L"";
+        return e && !row.directory ? display::size_text(e->size) : L"";
     case 2:
         return row.directory ? L"Folder" : L"File";
     case 3:
-        return e && !row.directory ? std::to_wstring(e->packed) : L"";
+        return e && !row.directory ? display::size_text(e->packed) : L"";
     case 4:
         return e && e->encrypted ? L"Yes" : L"";
     default:
@@ -863,8 +864,8 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
         const auto resources = system_resources();
         auto hint =
-            std::format(L"System: {:.1f} GiB available RAM / {} logical processors",
-                        static_cast<double>(resources.available_memory) / (1ull << 30), resources.logical_processors);
+            std::format(L"System: {} available RAM / {} logical processors",
+                        display::size_text(resources.available_memory), resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
         format_controls(dlg, *state);
         return TRUE;
@@ -1982,14 +1983,14 @@ void command(State& s, int id) {
     }
     if (id == Properties && !s.current.empty()) {
         auto rows = selected_rows(s);
-        auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {} bytes\nEntries: {}", s.current.wstring(),
-                                s.currentFormat, s.currentRevision.size, s.entries.size());
+        auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}", s.current.wstring(),
+                                s.currentFormat, display::size_detail(s.currentRevision.size), s.entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += L"\n\nEntry: " + row.path;
             if (row.index) {
                 const auto& entry = s.entries[*row.index];
-                text += std::format(L"\nSize: {} bytes\nPacked: {} bytes\nEncrypted: {}", entry.size, entry.packed,
+                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size), display::size_detail(entry.packed),
                                     entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
@@ -2263,15 +2264,6 @@ void context_menu(State& s, LPARAM lp) {
     if (id)
         SendMessageW(s.hwnd, WM_COMMAND, id, 0);
 }
-std::wstring bytes_text(double bytes) {
-    constexpr std::array units{L"B", L"KiB", L"MiB", L"GiB", L"TiB", L"PiB", L"EiB"};
-    size_t unit = 0;
-    while (bytes >= 1024.0 && unit + 1 < units.size()) {
-        bytes /= 1024.0;
-        ++unit;
-    }
-    return std::format(L"{:.1f} {}", bytes, units[unit]);
-}
 std::wstring eta_text(double seconds) {
     if (!std::isfinite(seconds) || seconds < 0 || seconds > static_cast<double>(INT64_MAX) / 2)
         return L"";
@@ -2334,12 +2326,12 @@ void update_progress(State& s) {
     SetWindowTextW(s.status, status.c_str());
     auto free = s.progress.free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({} /s)  •  Write {} ({} /s)", bytes_text(static_cast<double>(read)),
-                            bytes_text(s.readRate), bytes_text(static_cast<double>(written)), bytes_text(s.writeRate));
+    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read),
+                            display::rate_text(s.readRate), display::size_text(written), display::rate_text(s.writeRate));
     if (free != Progress::unknown_space)
-        info += L"  •  Free " + bytes_text(static_cast<double>(free));
+        info += L"  •  Free " + display::size_text(free);
     if (resources.total_memory)
-        info += L"  •  RAM available " + bytes_text(static_cast<double>(resources.available_memory));
+        info += L"  •  RAM available " + display::size_text(resources.available_memory);
     SetWindowTextW(s.metrics, info.c_str());
 }
 // All open requests are processed by the UI thread, not the WM_COPYDATA
@@ -2460,7 +2452,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
                                   0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Entries), nullptr, nullptr);
         ListView_SetExtendedListViewStyle(s->list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-        constexpr std::array cols{L"Name", L"Size (bytes)", L"Type", L"Packed (bytes)", L"Encrypted"};
+        constexpr std::array cols{L"Name", L"Size", L"Type", L"Packed", L"Encrypted"};
         for (int i = 0; i < std::ssize(cols); ++i) {
             LVCOLUMNW c{};
             c.mask = LVCF_TEXT | LVCF_WIDTH;

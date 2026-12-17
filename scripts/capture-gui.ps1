@@ -256,6 +256,8 @@ try {
     Set-Content (Join-Path $fixture 'Documents/notes.txt') 'Sample document'
     Set-Content (Join-Path $fixture 'Source/main.cpp') 'int main() { return 0; }'
     Set-Content (Join-Path $fixture '项目-2026.txt') 'Unicode filename'
+    # Include a multi-MiB fixture so screenshots demonstrate readable units.
+    [IO.File]::WriteAllBytes((Join-Path $fixture 'sample.bin'),[byte[]]::new(1572864))
     $zip = Join-Path $work 'example.zip'
     Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
     $secondZip = Join-Path $work 'second archive 中文.zip'

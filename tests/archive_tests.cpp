@@ -2,6 +2,7 @@
 #include "browser.hpp"
 #include "config.hpp"
 #include "security.hpp"
+#include "size_text.hpp"
 #include "instance.hpp"
 #include <Windows.h>
 #include <winioctl.h>
@@ -117,6 +118,22 @@ void large_files() {
 }
 int main(int argc, char** argv) {
     try {
+        require(display::size_text(0) == L"0 B");
+        require(display::size_text(1) == L"1 B");
+        require(display::size_text(1023) == L"1023 B");
+        require(display::size_text(1024) == L"1.0 KiB");
+        require(display::size_text(1536) == L"1.5 KiB");
+        require(display::size_text((1ull << 20) - 1) == L"1.0 MiB");
+        require(display::size_text(1ull << 30) == L"1.0 GiB");
+        require(display::size_text(100ull << 30) == L"100.0 GiB");
+        require(display::size_text(1ull << 40) == L"1.0 TiB");
+        require(display::size_text(1ull << 50) == L"1.0 PiB");
+        require(display::size_text(1ull << 60) == L"1.0 EiB");
+        require(display::size_text(UINT64_MAX) == L"16.0 EiB");
+        require(display::size_detail(1536) == L"1.5 KiB (1536 bytes)");
+        require(display::rate_text(1536.0) == L"1.5 KiB/s");
+        require(display::rate_text(0.0) == L"0.0 B/s");
+        require(display::rate_text(-1.0) == L"—");
         const auto mitigation = chaoszip::security::harden_process();
         std::println(
             "Process mitigations: heap={}, DLL search={}, bottom-up ASLR={}, high entropy={}, System32={}, CFG={}",
