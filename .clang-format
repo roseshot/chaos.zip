@@ -1,0 +1,32 @@
+# Formatting only: preserve ABI-sensitive include order and program tokens.
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: Latest
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 120
+LineEnding: LF
+BreakBeforeBraces: Attach
+NamespaceIndentation: None
+PointerAlignment: Left
+ReferenceAlignment: Left
+DerivePointerAlignment: false
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+SpaceBeforeParens: ControlStatements
+SortIncludes:
+  Enabled: false
+SortUsingDeclarations: Never
+QualifierAlignment: Leave
+InsertBraces: false
+RemoveBracesLLVM: false
+FixNamespaceComments: false
+ReflowComments: Never
+BreakStringLiterals: false
+SkipMacroDefinitionBody: true

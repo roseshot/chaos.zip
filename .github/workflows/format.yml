@@ -1,0 +1,83 @@
+name: Code formatting
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'resources/**/*.h'
+      - '.clang-format'
+      - '.editorconfig'
+      - '.github/workflows/format.yml'
+permissions:
+  contents: read
+concurrency:
+  group: code-formatting-main
+  cancel-in-progress: false
+jobs:
+  format:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Install pinned clang-format
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/chaoszip-format"
+          "$RUNNER_TEMP/chaoszip-format/bin/python" -m pip install --disable-pip-version-check --no-deps --only-binary=:all: 'clang-format==23.1.8'
+          "$RUNNER_TEMP/chaoszip-format/bin/clang-format" --version
+      - name: Format tracked C++ sources
+        id: format
+        shell: bash
+        run: |
+          set -euo pipefail
+          formatter="$RUNNER_TEMP/chaoszip-format/bin/clang-format"
+          # Restrict to tracked, first-party C++ sources and headers.
+          # NUL delimiters preserve filenames containing spaces or newlines.
+          git ls-files -z -- \
+            ':(glob)src/**/*.cpp' ':(glob)src/**/*.hpp' ':(glob)src/**/*.h' \
+            ':(glob)tests/**/*.cpp' ':(glob)tests/**/*.hpp' ':(glob)tests/**/*.h' \
+            ':(glob)resources/**/*.h' \
+            | xargs -0 -r "$formatter" --style=file --fallback-style=none --Werror -i
+          git diff --stat
+          if git diff --quiet; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            echo 'Already formatted.'
+            exit 0
+          fi
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+      - name: Commit formatting changes
+        if: steps.format.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=$(git rev-parse HEAD)
+          git fetch --no-tags origin main
+          if [ "$source" != "$(git rev-parse FETCH_HEAD)" ]; then
+            echo '::error::main changed while formatting; rerun on the latest revision.'
+            exit 1
+          fi
+          git add -u -- src tests resources
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'style: format C++ sources with clang-format'
+          git push origin HEAD:main
+      - name: Validate formatted revision
+        if: steps.format.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          # GITHUB_TOKEN pushes do not trigger other push workflows.
+          # Explicit dispatch validates the formatted commit and refreshes GUI
+          # screenshots even if an earlier screenshot run became stale.
+          gh workflow run windows.yml --ref main
+          gh workflow run screenshots.yml --ref main

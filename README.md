@@ -216,3 +216,10 @@ no Actions Artifacts are used. Run manually via Actions → GUI screenshots, or
 on source/UI changes. A stale run does not overwrite newer source screenshots.
 Capture failures do not publish placeholder images. The runner must expose a
 usable desktop/window capture surface; screenshots are not a GUI test suite.
+
+### Code formatting
+
+The [Code formatting workflow](.github/workflows/format.yml) automatically
+formats tracked first-party C++ code with the pinned clang-format version
+and commits changes to main. It can also be run manually from Actions.
+See [C++ style](docs/cpp-style.md) for the shared formatting rules.
