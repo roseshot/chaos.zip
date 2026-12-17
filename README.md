@@ -90,6 +90,32 @@ previously completed files may remain after a later error or cancellation.
 No arbitrary decompression quota is imposed. Extraction is not race-proof
 against hostile concurrent filesystem mutation. Cancellation is cooperative.
 
+## Large files and resource management
+
+Archive data uses 64-bit seek/size and bounded streaming calls; the full payload
+is not buffered in application memory. Source-file reads and extraction writes
+use sequential access hints; archive streams retain random seeking. Read/write
+counters measure bytes transferred through the application streams (not physical
+disk throughput); scanning can revisit bytes, so it reports bytes read rather than
+an invented percentage. Coding progress comes from the handler. ETA is an
+estimate, and is omitted when a total or rate is unavailable.
+
+The UI shows throughput, available system RAM and destination free space when
+known. Free-space information is advisory; there is no imposed capacity gate.
+The create dialog exposes thread count and memory tuning for handlers accepting
+upstream `mt` and `memuse` properties. Blank uses native engine defaults; the
+optional adaptive budget samples currently available physical memory. An
+explicit budget is passed unchanged. These are engine tuning options, not hard
+process-memory ceilings; actual use is determined by the codec.
+
+Listing, view filtering and sorting run on the worker with cooperative
+cancellation. Metadata and browser rows still reside in memory; true on-demand
+engine metadata paging is not implemented. Large-file tests build sparse TAR
+fixtures with members larger than 4 GiB, 100 GiB and 1 TiB and extract a small
+marker beyond each offset. This verifies real 64-bit seeking and selective
+extraction, not full TiB compression/decompression throughput. Sparse tests
+require a filesystem supporting Windows sparse files.
+
 ## Distribution
 
 Distribute chaos.zip.exe beside the matching official 7z.dll. The engine is

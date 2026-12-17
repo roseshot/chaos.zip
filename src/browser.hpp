@@ -13,6 +13,7 @@ struct BrowserOptions {
     std::wstring_view query;
     int sort_column=0;
     bool descending=false;
+    Progress* progress=nullptr;
 };
 [[nodiscard]] std::wstring archive_path(std::wstring path);
 [[nodiscard]] std::wstring parent_directory(std::wstring_view path);

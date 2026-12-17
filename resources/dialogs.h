@@ -5,3 +5,8 @@
 #define IDC_FORMAT 311
 #define IDC_LEVEL 312
 #define IDC_HEADERS 313
+
+#define IDC_THREADS 314
+#define IDC_MEMORY 315
+#define IDC_ADAPTIVE 316
+#define IDC_RESOURCES 317

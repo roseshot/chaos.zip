@@ -25,14 +25,36 @@
 #include <bit>
 #include <array>
 #include <string_view>
+#include <system_error>
 
 namespace chaoszip {
+void Progress::reset() noexcept {
+    total=0;completed=0;read_bytes=0;written_bytes=0;free_space=unknown_space;
+    unit=ProgressUnit::unknown;phase=Phase::idle;cancel=false;
+}
+void Progress::begin(Phase value,ProgressUnit kind,uint64_t limit) noexcept {
+    completed=0;total=limit;unit=kind;phase=value;
+}
+SystemResources system_resources() noexcept {
+    MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+    SystemResources result{};
+    if(GlobalMemoryStatusEx(&memory)){result.available_memory=memory.ullAvailPhys;result.total_memory=memory.ullTotalPhys;}
+    result.logical_processors=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return result;
+}
 using Microsoft::WRL::ComPtr;
 namespace {
 void check(HRESULT hr, std::string_view operation,
            std::source_location where = std::source_location::current()) {
-    if (hr != S_OK) throw std::runtime_error(std::format("{} (HRESULT 0x{:08X}, line {})",
-        operation, static_cast<uint32_t>(hr), where.line()));
+    if(hr==S_OK)return;
+    auto message=std::format("{} (HRESULT 0x{:08X}, line {})",operation,static_cast<uint32_t>(hr),where.line());
+    if(HRESULT_FACILITY(hr)==FACILITY_WIN32){
+        auto code=HRESULT_CODE(hr);
+        throw std::system_error(static_cast<int>(code),std::system_category(),std::move(message));
+    }
+    if(hr==E_OUTOFMEMORY)throw std::runtime_error(message+": insufficient memory");
+    if(hr==E_ABORT)throw std::runtime_error(message+": cancelled");
+    throw std::runtime_error(message);
 }
 HRESULT last_error() noexcept { return HRESULT_FROM_WIN32(GetLastError()); }
 struct Variant {
@@ -85,11 +107,12 @@ HRESULT seek(HANDLE h, Int64 offset, UInt32 origin, UInt64* pos) noexcept {
     if(pos) *pos=static_cast<UInt64>(p.QuadPart);
     return S_OK;
 }
+enum class AccessPattern { normal, sequential };
 class In final:public Ref<In,IInStream,&IID_IInStream> {
     Handle file_;
     Progress* progress_;
 public:
-    explicit In(const fs::path& p,Progress* progress=nullptr):file_(CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr)),progress_(progress){
+    explicit In(const fs::path& p,Progress* progress=nullptr,AccessPattern access=AccessPattern::normal):file_(CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT|(access==AccessPattern::sequential?FILE_FLAG_SEQUENTIAL_SCAN:0),nullptr)),progress_(progress){
         if(file_.h==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open input");
         BY_HANDLE_FILE_INFORMATION i{};
         if(!GetFileInformationByHandle(file_.h,&i) || (i.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
@@ -97,25 +120,55 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Read(void* data,UInt32 size,UInt32* done) noexcept override {
         if(progress_ && progress_->cancel){if(done)*done=0;return E_ABORT;}
-        DWORD n=0; BOOL ok=ReadFile(file_.h,data,size,&n,nullptr); if(done)*done=n; return ok?S_OK:last_error();
+        DWORD n=0;BOOL ok=ReadFile(file_.h,data,size,&n,nullptr);
+        auto hr=ok?S_OK:last_error();
+        if(done)*done=n;
+        if(progress_)progress_->read_bytes.fetch_add(n,std::memory_order_relaxed);
+        return hr;
     }
-    HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {return seek(file_.h,offset,origin,pos);}
+    HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {
+        if(progress_ && progress_->cancel)return E_ABORT;
+        return seek(file_.h,offset,origin,pos);
+    }
 };
 class Out final:public Ref<Out,IOutStream,&IID_IOutStream> {
     Handle file_;
+    Progress& progress_;
+    std::wstring directory_;
+    ULONGLONG last_space_query_{};
+    void sample_space(bool force=false) noexcept {
+        auto now=GetTickCount64();
+        if(!force && now-last_space_query_<1000)return;
+        last_space_query_=now;
+        ULARGE_INTEGER free{};
+        progress_.free_space=GetDiskFreeSpaceExW(directory_.c_str(),&free,nullptr,nullptr)?
+            free.QuadPart:Progress::unknown_space;
+    }
 public:
-    explicit Out(const fs::path& p):file_(CreateFileW(p.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)){
-        if(file_.h==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create output (existing files are never overwritten)");
+    Out(const fs::path& p,Progress& progress,AccessPattern access=AccessPattern::normal):file_(CreateFileW(p.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL|(access==AccessPattern::sequential?FILE_FLAG_SEQUENTIAL_SCAN:0),nullptr)),progress_(progress),directory_(p.parent_path().wstring()){
+        if(file_.h==INVALID_HANDLE_VALUE)check(last_error(),"Create output");
+        sample_space(true);
     }
     HRESULT STDMETHODCALLTYPE Write(const void* data,UInt32 size,UInt32* done) noexcept override {
-        DWORD n=0; BOOL ok=WriteFile(file_.h,data,size,&n,nullptr); if(done)*done=n; return ok?S_OK:last_error();
+        if(progress_.cancel){if(done)*done=0;return E_ABORT;}
+        DWORD n=0;BOOL ok=WriteFile(file_.h,data,size,&n,nullptr);
+        auto hr=ok?S_OK:last_error();
+        if(done)*done=n;
+        progress_.written_bytes.fetch_add(n,std::memory_order_relaxed);
+        sample_space();
+        return hr;
     }
-    HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {return seek(file_.h,offset,origin,pos);}
+    HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {
+        if(progress_.cancel)return E_ABORT;
+        return seek(file_.h,offset,origin,pos);
+    }
     HRESULT STDMETHODCALLTYPE SetSize(UInt64 size) noexcept override {
+        if(progress_.cancel)return E_ABORT;
         if(!std::in_range<Int64>(size))return E_INVALIDARG;
         UInt64 old{}; auto hr=seek(file_.h,0,FILE_CURRENT,&old); if(FAILED(hr))return hr;
         hr=seek(file_.h,static_cast<Int64>(size),FILE_BEGIN,nullptr); if(FAILED(hr))return hr;
         if(!SetEndOfFile(file_.h))return last_error();
+        sample_space();
         return seek(file_.h,static_cast<Int64>(old),FILE_BEGIN,nullptr);
     }
 };
@@ -320,6 +373,10 @@ std::vector<Handler> handlers(Library& lib,bool probe){
                     if(writer->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(properties.GetAddressOf()))==S_OK && properties){
                         const wchar_t* name=L"x";PROPVARIANT level{};level.vt=VT_UI4;level.ulVal=5;
                         handler.info.compression_level=properties->SetProperties(&name,&level,1)==S_OK;
+                        name=L"mt";level.ulVal=2;
+                        handler.info.thread_options=properties->SetProperties(&name,&level,1)==S_OK;
+                        name=L"memuse";level.vt=VT_UI8;level.uhVal.QuadPart=512ull<<20;
+                        handler.info.memory_options=properties->SetProperties(&name,&level,1)==S_OK;
                     }
                 }
             }
@@ -383,6 +440,7 @@ struct Session {
     std::wstring default_name=L"content";
     std::wstring format_name;
     Session(const fs::path& path,Progress& progress,PasswordContext& password,std::wstring_view requested={}){
+        progress.begin(Phase::scanning,ProgressUnit::unknown);
         stream.Attach(new In(path,&progress));
         auto available=handlers(lib,false);
         struct Candidate {
@@ -499,8 +557,8 @@ struct StagedFile {
     fs::path temporary;
     fs::path destination;
     ComPtr<IOutStream> stream;
-    StagedFile(const fs::path& dest):temporary(temporary_sibling(dest)),destination(dest){
-        stream.Attach(new Out(temporary));
+    StagedFile(const fs::path& dest,Progress& progress,AccessPattern access=AccessPattern::normal):temporary(temporary_sibling(dest)),destination(dest){
+        stream.Attach(new Out(temporary,progress,access));
     }
     ~StagedFile(){stream.Reset();if(!temporary.empty())DeleteFileW(temporary.c_str());}
     void commit(Conflict conflict){
@@ -539,6 +597,7 @@ class Extract final:public Ref<Extract,IArchiveExtractCallback,&IID_IArchiveExtr
     std::unique_ptr<StagedFile> active_;
 public:
     bool error=false;
+    HRESULT output_error=S_OK;
     Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict,PasswordContext& password,std::wstring defaultName):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict),password_(password),defaultName_(std::move(defaultName)){}
     HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override{return password_.get(out);}
     HRESULT STDMETHODCALLTYPE SetTotal(UInt64 n) noexcept override{return progress_total(p_,n);}
@@ -562,12 +621,14 @@ public:
                 if(conflict_==Conflict::skip)return S_OK;
                 if(conflict_==Conflict::fail)return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
             }
-            active_=std::make_unique<StagedFile>(dest);
+            active_=std::make_unique<StagedFile>(dest,p_,AccessPattern::sequential);
             *out=active_->stream.Get();(*out)->AddRef();return S_OK;
-        }catch(...){return E_FAIL;}
+        }catch(const std::system_error& e){output_error=HRESULT_FROM_WIN32(e.code().value());return output_error;}
+        catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE PrepareOperation(Int32) noexcept override{return p_.cancel?E_ABORT:S_OK;}
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{
+        if(p_.cancel){active_.reset();return E_ABORT;}
         if(result!=NArchive::NExtract::NOperationResult::kOK){active_.reset();error=true;return E_FAIL;}
         try{if(active_){active_->commit(conflict_);active_.reset();}return S_OK;}
         catch(...){active_.reset();error=true;return E_FAIL;}
@@ -599,6 +660,7 @@ std::vector<Input> collect_inputs(const fs::path& dest,std::span<const fs::path>
         if(files.size()==newItem)throw std::runtime_error("7-Zip item index capacity exceeded");
         bool dir=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
         files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir});
+        progress.completed=files.size();
         return dir;
     };
     for(const auto& selected:paths){
@@ -680,7 +742,7 @@ public:
         *out=nullptr;if(p_.cancel)return E_ABORT;if(i>=files_.size())return E_INVALIDARG;
         if(item(i).old!=newItem)return E_UNEXPECTED;
         if(item(i).directory)return S_OK;
-        try{*out=new In(item(i).disk);return S_OK;}catch(...){return E_FAIL;}
+        try{*out=new In(item(i).disk,&p_,AccessPattern::sequential);return S_OK;}catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{return result==0?S_OK:E_FAIL;}
 };
@@ -696,9 +758,12 @@ void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool test
         if(indices.back()>=count)throw std::runtime_error("Selected archive entry no longer exists");
     }
     if(!testing)directory_tree(root);
+    p.begin(Phase::coding,ProgressUnit::bytes);
     auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict,password,s.default_name);
     ComPtr<IArchiveExtractCallback> cb;cb.Attach(callback);
-    check(s.arc->Extract(indices.empty()?nullptr:indices.data(),indices.empty()?static_cast<UInt32>(-1):static_cast<UInt32>(indices.size()),testing?1:0,cb.Get()),testing?"Test failed":"Extraction failed; partial output may remain");
+    auto hr=s.arc->Extract(indices.empty()?nullptr:indices.data(),indices.empty()?static_cast<UInt32>(-1):static_cast<UInt32>(indices.size()),testing?1:0,cb.Get());
+    if(callback->output_error!=S_OK)check(callback->output_error,"Create extracted file");
+    check(hr,testing?"Test failed":"Extraction failed; partial output may remain");
     if(callback->error)throw std::runtime_error("Archive item failed");
 }
 }
@@ -712,7 +777,8 @@ std::vector<FormatInfo> formats(){
 ArchiveListing inspect(const fs::path& p,Progress& progress,const ReadOptions& options){
     PasswordContext password(options.password,progress);
     Session s(p,progress,password,options.format);UInt32 n{};check(s.arc->GetNumberOfItems(&n),"Count items");
-    std::vector<Entry> result;result.reserve(n);progress.total=n;
+    std::vector<Entry> result;progress.begin(Phase::listing,ProgressUnit::items,n);
+    result.reserve(n);
     for(UInt32 i=0;i<n;++i){if(progress.cancel)throw std::runtime_error("Cancelled");result.push_back(entry(*s.arc.Get(),i,s.default_name));progress.completed=i+1;}
     return {std::move(s.format_name),std::move(result)};
 }
@@ -730,6 +796,7 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
         if(conflict==Conflict::skip)return;
         if(conflict==Conflict::fail)throw std::runtime_error("Archive already exists");
     }
+    progress.begin(Phase::collecting,ProgressUnit::items);
     auto files=collect_inputs(dest,paths,progress);
     if(options.level && *options.level>9)throw std::invalid_argument("7-Zip compression level must be 0–9");
     Library lib;auto available=handlers(lib,false);
@@ -743,8 +810,8 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     ComPtr<IOutArchive> arc;
     check(lib.create(&selected->id,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create archive writer");
     if(!arc)throw std::runtime_error("Engine returned no writer");
-    std::array<const wchar_t*,2> propertyNames{};
-    std::array<PROPVARIANT,2> values{};
+    std::array<const wchar_t*,4> propertyNames{};
+    std::array<PROPVARIANT,4> values{};
     UInt32 count=0;
     if(options.level){
         propertyNames[count]=L"x";values[count].vt=VT_UI4;values[count++].ulVal=*options.level;
@@ -757,26 +824,40 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
         if(!encryption.v.bstrVal)throw std::bad_alloc();
         values[count++]=encryption.v;
     }
+    if(options.resources.threads){
+        propertyNames[count]=L"mt";values[count].vt=VT_UI4;values[count++].ulVal=*options.resources.threads;
+    }
+    auto memory=options.resources.memory_bytes;
+    if(!memory && options.resources.adaptive_memory){
+        auto resources=system_resources();
+        if(resources.available_memory)memory=resources.available_memory;
+    }
+    if(memory){
+        propertyNames[count]=L"memuse";values[count].vt=VT_UI8;values[count++].uhVal.QuadPart=*memory;
+    }
     if(count){
         ComPtr<ISetProperties> props;
         check(arc->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(props.GetAddressOf())),"Get compression properties");
         check(props->SetProperties(propertyNames.data(),values.data(),count),"Set compression properties");
     }
     ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(files,progress,options));
-    StagedFile out(dest);
+    StagedFile out(dest,progress);
+    progress.begin(Phase::coding,ProgressUnit::bytes);
     check(arc->UpdateItems(out.stream.Get(),static_cast<UInt32>(files.size()),cb.Get()),"Create archive");
     arc.Reset();
     if(progress.cancel)throw std::runtime_error("Cancelled");
+    progress.begin(Phase::publishing);
     out.commit(conflict);
 }
 void edit(const fs::path& path,std::span<const fs::path> additions,Progress& progress,const EditOptions& options){
     if(additions.empty() && options.remove.empty())return;
     const auto dest=fs::absolute(path).lexically_normal();
     if(attributes(dest)==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Archive no longer exists");
+    progress.begin(Phase::collecting,ProgressUnit::items);
     auto incoming=collect_inputs(dest,additions,progress,options.directory.empty()?fs::path{}:safe_relative(options.directory));
     const auto originalSize=fs::file_size(dest);
     const auto originalTime=fs::last_write_time(dest);
-    StagedFile out(dest);
+    StagedFile out(dest,progress);
     {
         const PasswordPrompt noPrompt{};
         PasswordContext password(noPrompt,progress);
@@ -835,12 +916,14 @@ void edit(const fs::path& path,std::span<const fs::path> additions,Progress& pro
         check(session.arc->QueryInterface(IID_IOutArchive,reinterpret_cast<void**>(writer.GetAddressOf())),"Get archive update interface");
         const CreateOptions defaults{};
         ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(items,progress,defaults));
+        progress.begin(Phase::coding,ProgressUnit::bytes);
         check(writer->UpdateItems(out.stream.Get(),static_cast<UInt32>(items.size()),cb.Get()),"Update archive");
         // The source stream and writer are released before replacing the original.
     }
     if(progress.cancel)throw std::runtime_error("Cancelled");
     if(fs::file_size(dest)!=originalSize || fs::last_write_time(dest)!=originalTime)
         throw std::runtime_error("Archive changed during update; reopen it before continuing");
+    progress.begin(Phase::publishing);
     out.commit(Conflict::replace);
 }
 

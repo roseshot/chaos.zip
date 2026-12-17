@@ -18,9 +18,28 @@ struct Entry {
     uint64_t packed{};
     bool encrypted{};
 };
+enum class Phase { idle, scanning, collecting, listing, coding, publishing };
+enum class ProgressUnit { bytes, items, unknown };
 struct Progress {
-    std::atomic<uint64_t> total{}, completed{};
+    static constexpr uint64_t unknown_space=UINT64_MAX;
+    std::atomic<uint64_t> total{}, completed{}, read_bytes{}, written_bytes{};
+    std::atomic<uint64_t> free_space{unknown_space};
+    std::atomic<Phase> phase{Phase::idle};
+    std::atomic<ProgressUnit> unit{ProgressUnit::unknown};
     std::atomic<bool> cancel{};
+    void reset() noexcept;
+    void begin(Phase,ProgressUnit=ProgressUnit::unknown,uint64_t total=0) noexcept;
+};
+struct SystemResources {
+    uint64_t available_memory{};
+    uint64_t total_memory{};
+    unsigned logical_processors{};
+};
+[[nodiscard]] SystemResources system_resources() noexcept;
+struct ResourceOptions {
+    bool adaptive_memory=false; // Use currently available RAM as the upstream tuning budget.
+    std::optional<uint64_t> memory_bytes{};
+    std::optional<unsigned> threads{};
 };
 using PasswordPrompt = std::function<std::optional<std::wstring>()>;
 struct ReadOptions {
@@ -38,6 +57,8 @@ struct FormatInfo {
     bool compression_level=false;
     bool password=false;
     bool header_encryption=false;
+    bool thread_options=false;
+    bool memory_options=false;
 };
 [[nodiscard]] std::vector<FormatInfo> formats();
 struct CreateOptions {
@@ -46,6 +67,7 @@ struct CreateOptions {
     std::optional<unsigned> level{};
     std::optional<std::wstring> password{};
     bool encrypt_headers=false;
+    ResourceOptions resources{};
 };
 struct ArchiveListing {
     std::wstring format;

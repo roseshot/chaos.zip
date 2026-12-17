@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <ranges>
+#include <stdexcept>
 
 namespace chaoszip {
 std::wstring archive_path(std::wstring path){
@@ -30,7 +31,9 @@ std::vector<BrowserRow> browse(std::span<const Entry> entries,const BrowserOptio
     std::vector<BrowserRow> rows;
     std::map<std::wstring,size_t> folders;
     const auto prefix=options.directory.empty()?std::wstring{}:std::wstring(options.directory)+L"\\";
+    if(options.progress)options.progress->begin(Phase::listing,ProgressUnit::items,entries.size());
     for(size_t i=0;i<entries.size();++i){
+        if(options.progress){if(options.progress->cancel)throw std::runtime_error("Cancelled");options.progress->completed=i+1;}
         const auto& entry=entries[i];
         auto path=archive_path(entry.path);
         if(!path.starts_with(prefix))continue;
@@ -58,7 +61,9 @@ std::vector<BrowserRow> browse(std::span<const Entry> entries,const BrowserOptio
             if(slash==std::wstring_view::npos)rows[it->second].index=static_cast<uint32_t>(i);
         }else rows.push_back({std::wstring(relative),std::move(path),static_cast<uint32_t>(i),false});
     }
+    if(options.progress)options.progress->begin(Phase::listing);
     std::ranges::stable_sort(rows,[&](const BrowserRow& a,const BrowserRow& b){
+        if(options.progress && options.progress->cancel)throw std::runtime_error("Cancelled");
         if(a.directory!=b.directory)return a.directory;
         auto metric=[&](const BrowserRow& x)->uint64_t{
             if(!x.index)return 0;

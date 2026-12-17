@@ -21,6 +21,8 @@
 #include <array>
 #include <utility>
 #include <chrono>
+#include <limits>
+#include <cmath>
 
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
@@ -36,12 +38,20 @@ void check_revision(const fs::path& path,const Revision& expected){
     if(revision(path)!=expected)throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
 }
 struct State {
-    HWND hwnd{},list{},status{},previous{},next{},up{},address{},search{};
+    HWND hwnd{},list{},status{},previous{},next{},up{},address{},search{},meter{},metrics{};
     std::array<HWND,7> buttons{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
     fs::path current,pendingPath;
     std::vector<Entry> entries,pending;
-    std::vector<BrowserRow> rows;
+    std::vector<BrowserRow> rows,pendingRows;
+    bool pendingView=false;
+    std::wstring viewDirectory,viewQuery;
+    int viewSort=0;bool viewDescending=false;
+    std::chrono::steady_clock::time_point sampled{};
+    uint64_t previousRead{},previousWrite{},previousDone{};
+    Phase previousPhase=Phase::idle;
+    ProgressUnit previousUnit=ProgressUnit::unknown;
+    double readRate{},writeRate{},workRate{};
     std::wstring directory,query;
     int sortColumn=0;bool descending=false,resetting=false,pendingReady=false;
     Revision currentRevision{},pendingRevision{};
@@ -90,7 +100,9 @@ void layout(State& s){
     MoveWindow(s.up,margin,s.px(132),s.px(60),s.px(30),TRUE);
     MoveWindow(s.address,margin+s.px(70),s.px(132),std::max(1,w-2*margin-s.px(80)-searchWidth),s.px(30),TRUE);
     MoveWindow(s.search,w-margin-searchWidth,s.px(132),searchWidth,s.px(30),TRUE);
-    MoveWindow(s.list,margin,s.px(174),std::max(1,w-2*margin),std::max(1,h-s.px(218)),TRUE);
+    MoveWindow(s.list,margin,s.px(174),std::max(1,w-2*margin),std::max(1,h-s.px(252)),TRUE);
+    MoveWindow(s.meter,margin,std::max(0,h-s.px(71)),std::max(1,w-2*margin),s.px(5),TRUE);
+    MoveWindow(s.metrics,margin,std::max(0,h-s.px(62)),std::max(1,w-2*margin),s.px(24),TRUE);
     MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin-s.px(144)),s.px(26),TRUE);
     MoveWindow(s.previous,w-margin-s.px(140),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
     MoveWindow(s.next,w-margin-s.px(70),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
@@ -179,9 +191,22 @@ void format_controls(HWND dlg,const CreateDialog& state){
     EnableWindow(GetDlgItem(dlg,IDC_LEVEL),format->compression_level);
     EnableWindow(GetDlgItem(dlg,IDC_PASSWORD),format->password);
     EnableWindow(GetDlgItem(dlg,IDC_HEADERS),format->header_encryption);
+    EnableWindow(GetDlgItem(dlg,IDC_THREADS),format->thread_options);
+    EnableWindow(GetDlgItem(dlg,IDC_ADAPTIVE),format->memory_options);
+    EnableWindow(GetDlgItem(dlg,IDC_MEMORY),format->memory_options && IsDlgButtonChecked(dlg,IDC_ADAPTIVE)!=BST_CHECKED);
+    if(!format->memory_options)CheckDlgButton(dlg,IDC_ADAPTIVE,BST_UNCHECKED);
     if(!format->header_encryption)CheckDlgButton(dlg,IDC_HEADERS,BST_UNCHECKED);
     if(!format->password)SetDlgItemTextW(dlg,IDC_PASSWORD,L"");
     SendDlgItemMessageW(dlg,IDC_LEVEL,CB_SETCURSEL,0,0);
+}
+std::optional<uint64_t> optional_number(HWND dlg,int id){
+    auto value=read_edit(dlg,id);
+    if(value.empty())return std::nullopt;
+    if(!std::ranges::all_of(value,[](wchar_t c){return c>=L'0' && c<=L'9';}))
+        throw std::invalid_argument("Enter a positive integer or leave blank for engine default");
+    size_t end=0;auto number=std::stoull(value,&end);
+    if(!number || end!=value.size())throw std::invalid_argument("Enter a positive integer or leave blank");
+    return number;
 }
 INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     auto* state=reinterpret_cast<CreateDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
@@ -200,10 +225,18 @@ INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         for(unsigned i=0;i<=9;++i){
             auto label=std::to_wstring(i);SendDlgItemMessageW(dlg,IDC_LEVEL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
         }
+        const auto resources=system_resources();
+        auto hint=std::format(L"System: {:.1f} GiB available RAM / {} logical processors",
+            static_cast<double>(resources.available_memory)/(1ull<<30),resources.logical_processors);
+        SetDlgItemTextW(dlg,IDC_RESOURCES,hint.c_str());
         format_controls(dlg,*state);return TRUE;
     }
     if(msg==WM_COMMAND && state){
         if(LOWORD(wp)==IDC_FORMAT && HIWORD(wp)==CBN_SELCHANGE){format_controls(dlg,*state);return TRUE;}
+        if(LOWORD(wp)==IDC_ADAPTIVE){
+            auto* format=selected_format(dlg,*state);
+            EnableWindow(GetDlgItem(dlg,IDC_MEMORY),format && format->memory_options && IsDlgButtonChecked(dlg,IDC_ADAPTIVE)!=BST_CHECKED);return TRUE;
+        }
         if(LOWORD(wp)==IDOK){
             try{
                 const auto* format=selected_format(dlg,*state);if(!format)return TRUE;
@@ -213,12 +246,26 @@ INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 auto level=SendDlgItemMessageW(dlg,IDC_LEVEL,CB_GETCURSEL,0,0);
                 opts.level=format->compression_level && level>0?std::optional{static_cast<unsigned>(level-1)}:std::nullopt;
                 auto password=format->password?read_edit(dlg,IDC_PASSWORD):std::wstring{};
+                opts.resources={};
+                if(format->thread_options){
+                    auto n=optional_number(dlg,IDC_THREADS);
+                    if(n && !std::in_range<unsigned>(*n))throw std::out_of_range("Thread count exceeds engine integer range");
+                    if(n)opts.resources.threads=static_cast<unsigned>(*n);
+                }
+                if(format->memory_options){
+                    opts.resources.adaptive_memory=IsDlgButtonChecked(dlg,IDC_ADAPTIVE)==BST_CHECKED;
+                    if(!opts.resources.adaptive_memory){
+                        auto mib=optional_number(dlg,IDC_MEMORY);
+                        if(mib && *mib>(UINT64_MAX>>20))throw std::out_of_range("Memory budget exceeds 64-bit range");
+                        if(mib)opts.resources.memory_bytes=*mib<<20;
+                    }
+                }
                 opts.encrypt_headers=format->header_encryption && IsDlgButtonChecked(dlg,IDC_HEADERS)==BST_CHECKED;
                 if(opts.encrypt_headers && password.empty()){
                     MessageBoxW(dlg,L"Enter a password to encrypt file names.",L"chaos.zip",MB_ICONINFORMATION);return TRUE;
                 }
                 if(!password.empty())opts.password=std::move(password);else opts.password.reset();
-            }catch(...){EndDialog(dlg,IDCANCEL);return TRUE;}
+            }catch(const std::exception& e){MessageBoxW(dlg,wide(e.what()).c_str(),L"chaos.zip",MB_ICONINFORMATION);return TRUE;}
             SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDOK);return TRUE;
         }
         if(LOWORD(wp)==IDCANCEL){SetDlgItemTextW(dlg,IDC_PASSWORD,L"");EndDialog(dlg,IDCANCEL);return TRUE;}
@@ -259,18 +306,28 @@ void show_page(State& s){
     auto text=std::format(L"{}–{} / {} shown  •  {} archive items",count?s.pageStart+1:0,s.pageStart+count,s.rows.size(),s.entries.size());
     SetWindowTextW(s.status,text.c_str());InvalidateRect(s.list,nullptr,TRUE);
 }
-void rebuild(State& s){
-    s.rows=browse(s.entries,BrowserOptions{.directory=s.directory,.query=s.query,.sort_column=s.sortColumn,.descending=s.descending});
+using Job=std::move_only_function<void()>;
+void start(State&,std::wstring,Job);
+void publish_view(State& s){
+    s.rows=std::move(s.pendingRows);
+    s.directory=std::move(s.viewDirectory);s.query=std::move(s.viewQuery);
+    s.sortColumn=s.viewSort;s.descending=s.viewDescending;
+    s.resetting=true;SetWindowTextW(s.search,s.query.c_str());s.resetting=false;
     s.pageStart=0;
     auto address=s.directory.empty()?std::wstring(L"\\"):L"\\"+s.directory;
     SetWindowTextW(s.address,address.c_str());
     EnableWindow(s.up,!s.busy&&!s.directory.empty());
     show_page(s);
 }
-void navigate(State& s,std::wstring path){
-    s.directory=std::move(path);s.query.clear();s.resetting=true;
-    SetWindowTextW(s.search,L"");s.resetting=false;rebuild(s);
+void rebuild(State& s,std::wstring directory,std::wstring query,int column,bool descending){
+    if(s.busy)return;
+    start(s,L"Building view",[&s,directory=std::move(directory),query=std::move(query),column,descending]{
+        auto rows=browse(s.entries,BrowserOptions{.directory=directory,.query=query,.sort_column=column,.descending=descending,.progress=&s.progress});
+        if(s.progress.cancel)throw std::runtime_error("Cancelled");
+        s.pendingRows=std::move(rows);s.viewDirectory=directory;s.viewQuery=query;s.viewSort=column;s.viewDescending=descending;s.pendingView=true;
+    });
 }
+void navigate(State& s,std::wstring path){rebuild(s,std::move(path),{},s.sortColumn,s.descending);}
 std::vector<uint32_t> selection(State& s){
     std::vector<BrowserRow> rows;
     for(int i=-1;(i=ListView_GetNextItem(s.list,i,LVNI_SELECTED))!=-1;){
@@ -291,6 +348,7 @@ void controls(State& s){
     for(int id:{Add,Remove,Extract,Test})EnableWindow(s.buttons[id-Open],!s.busy&&opened);
     EnableWindow(s.buttons[Cancel-Open],s.busy);
     EnableWindow(s.search,!s.busy&&opened);
+    EnableWindow(s.list,!s.busy);
     EnableWindow(s.up,!s.busy&&!s.directory.empty());
     EnableWindow(s.previous,!s.busy&&s.pageStart>0);
     EnableWindow(s.next,!s.busy&&s.pageStart+pageSize<s.rows.size());
@@ -299,13 +357,23 @@ void load_pending(State& s,const fs::path& path,const ReadOptions& options={}){
     auto stamp=revision(path);
     auto listing=chaoszip::inspect(path,s.progress,options);
     check_revision(path,stamp);
+    const bool keep=s.message==L"Updating archive" && s.current==path;
+    auto directory=keep?s.directory:std::wstring{};
+    auto query=keep?s.query:std::wstring{};
+    auto rows=browse(listing.entries,BrowserOptions{.directory=directory,.query=query,.sort_column=s.sortColumn,.descending=s.descending,.progress=&s.progress});
+    if(s.progress.cancel)throw std::runtime_error("Cancelled");
+    s.pendingRows=std::move(rows);s.viewDirectory=std::move(directory);s.viewQuery=std::move(query);
+    s.viewSort=s.sortColumn;s.viewDescending=s.descending;s.pendingView=true;
     s.pending=std::move(listing.entries);s.pendingFormat=std::move(listing.format);
     s.pendingPath=path;s.pendingRevision=stamp;s.pendingReady=true;
 }
-using Job=std::move_only_function<void()>;
 void start(State& s,std::wstring text,Job job){
     if(s.busy)return;
-    s.progress.total=0;s.progress.completed=0;s.progress.cancel=false;s.error.clear();s.done=false;s.pendingReady=false;s.busy=true;s.message=std::move(text);controls(s);
+    KillTimer(s.hwnd,2);
+    s.progress.reset();s.error.clear();s.done=false;s.pendingReady=false;s.pendingView=false;s.busy=true;s.message=std::move(text);
+    s.sampled=std::chrono::steady_clock::now();s.previousRead=s.previousWrite=s.previousDone=0;
+    s.previousPhase=Phase::idle;s.previousUnit=ProgressUnit::unknown;s.readRate=s.writeRate=s.workRate=0;
+    SendMessageW(s.meter,PBM_SETPOS,0,0);SetWindowTextW(s.metrics,L"");controls(s);
     s.worker=std::jthread([&s,job=std::move(job)]() mutable {
         try{job();}catch(const std::exception& e){s.error=wide(e.what());}catch(...){s.error=L"Unknown error";}
         std::lock_guard guard(s.lock);s.done=true;
@@ -422,6 +490,61 @@ void command(State& s,int id){
     }
     if(id==Test && !s.current.empty()){auto path=s.current;auto stamp=s.currentRevision;auto format=s.currentFormat;start(s,L"Testing integrity",[&s,path,stamp,format=std::move(format)]{check_revision(path,stamp);chaoszip::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd),.format=format});});}
 }
+std::wstring bytes_text(double bytes){
+    constexpr std::array units{L"B",L"KiB",L"MiB",L"GiB",L"TiB",L"PiB",L"EiB"};
+    size_t unit=0;
+    while(bytes>=1024.0 && unit+1<units.size()){bytes/=1024.0;++unit;}
+    return std::format(L"{:.1f} {}",bytes,units[unit]);
+}
+std::wstring eta_text(double seconds){
+    if(!std::isfinite(seconds) || seconds<0 || seconds>static_cast<double>(INT64_MAX)/2)return L"";
+    auto n=static_cast<uint64_t>(seconds);
+    return std::format(L"  ETA ~{}:{:02}:{:02}",n/3600,(n/60)%60,n%60);
+}
+void update_progress(State& s){
+    auto phase=s.progress.phase.load();auto unit=s.progress.unit.load();
+    auto total=s.progress.total.load(),done=s.progress.completed.load();
+    auto read=s.progress.read_bytes.load(),written=s.progress.written_bytes.load();
+    auto now=std::chrono::steady_clock::now();
+    auto elapsed=std::chrono::duration<double>(now-s.sampled).count();
+    if(elapsed>=0.5){
+        auto smooth=[](double old,double sample){return old==0?sample:0.7*old+0.3*sample;};
+        s.readRate=smooth(s.readRate,static_cast<double>(read-s.previousRead)/elapsed);
+        s.writeRate=smooth(s.writeRate,static_cast<double>(written-s.previousWrite)/elapsed);
+        if(phase==s.previousPhase && unit==s.previousUnit && done>=s.previousDone)
+            s.workRate=smooth(s.workRate,static_cast<double>(done-s.previousDone)/elapsed);
+        else s.workRate=0;
+        s.previousRead=read;s.previousWrite=written;s.previousDone=done;
+        s.previousPhase=phase;s.previousUnit=unit;s.sampled=now;
+    }
+    const wchar_t* label=L"Preparing";
+    switch(phase){
+        case Phase::scanning:label=L"Detecting archive";break;
+        case Phase::collecting:label=L"Collecting files";break;
+        case Phase::listing:label=L"Indexing / sorting";break;
+        case Phase::coding:label=s.message.c_str();break;
+        case Phase::publishing:label=L"Publishing output";break;
+        default:break;
+    }
+    std::wstring status=s.progress.cancel?L"Cancelling…":label;
+    double fraction=total?std::min(1.0,static_cast<double>(done)/static_cast<double>(total)):0;
+    if(total && unit!=ProgressUnit::unknown){
+        status+=std::format(L"  {:.1f}%",100*fraction);
+        if(unit==ProgressUnit::items)status+=std::format(L"  {}/{} items",done,total);
+        if(s.workRate>0 && done<total && phase==s.previousPhase && unit==s.previousUnit)
+            status+=eta_text(static_cast<double>(total-done)/s.workRate);
+    }else if(unit==ProgressUnit::items)status+=std::format(L"  {} items",done);
+    SendMessageW(s.meter,PBM_SETPOS,static_cast<WPARAM>(1000*fraction),0);
+    SetWindowTextW(s.status,status.c_str());
+    auto free=s.progress.free_space.load();
+    auto resources=system_resources();
+    auto info=std::format(L"Read {} ({} /s)  •  Write {} ({} /s)",
+        bytes_text(static_cast<double>(read)),bytes_text(s.readRate),
+        bytes_text(static_cast<double>(written)),bytes_text(s.writeRate));
+    if(free!=Progress::unknown_space)info+=L"  •  Free "+bytes_text(static_cast<double>(free));
+    if(resources.total_memory)info+=L"  •  RAM available "+bytes_text(static_cast<double>(resources.available_memory));
+    SetWindowTextW(s.metrics,info.c_str());
+}
 LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(msg==WM_NCCREATE){s=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);s->hwnd=hwnd;SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(s));}
@@ -452,6 +575,10 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         constexpr std::array cols{L"Name",L"Size (bytes)",L"Type",L"Packed (bytes)",L"Encrypted"};
         for(int i=0;i<std::ssize(cols);++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
         s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
+        s->meter=CreateWindowW(PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,0,0,0,0,hwnd,nullptr,nullptr,nullptr);
+        SendMessageW(s->meter,PBM_SETRANGE32,0,1000);
+        s->metrics=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFT|SS_ENDELLIPSIS,0,0,0,0,hwnd,nullptr,nullptr,nullptr);
+        SendMessageW(s->metrics,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         s->previous=CreateWindowW(L"BUTTON",L"Previous",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(PreviousPage),nullptr,nullptr);
         s->next=CreateWindowW(L"BUTTON",L"Next",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(NextPage),nullptr,nullptr);
         EnableWindow(s->previous,FALSE);EnableWindow(s->next,FALSE);
@@ -478,7 +605,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(d->itemState&ODS_FOCUS){InflateRect(&r,-3,-3);DrawFocusRect(d->hDC,&r);}return TRUE;}
     case WM_COMMAND:try{
         if(LOWORD(wp)==Search){
-            if(HIWORD(wp)==EN_CHANGE && !s->resetting && !s->busy && s->search){s->query=read_edit(hwnd,Search);rebuild(*s);}
+            if(HIWORD(wp)==EN_CHANGE && !s->resetting && !s->busy && s->search){SetTimer(hwnd,2,250,nullptr);}
             return 0;
         }
         command(*s,LOWORD(wp));
@@ -488,8 +615,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         auto* h=reinterpret_cast<NMHDR*>(lp);
         if(h->idFrom==Entries && h->code==LVN_COLUMNCLICK && !s->busy){
             auto column=reinterpret_cast<NMLISTVIEW*>(lp)->iSubItem;
-            if(s->sortColumn==column)s->descending=!s->descending;else{s->sortColumn=column;s->descending=false;}
-            rebuild(*s);return 0;
+            rebuild(*s,s->directory,read_edit(hwnd,Search),column,s->sortColumn==column?!s->descending:false);return 0;
         }
         if(h->idFrom==Entries && h->code==NM_DBLCLK){
             open_folder(*s,reinterpret_cast<NMITEMACTIVATE*>(lp)->iItem);return 0;
@@ -519,6 +645,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }return 0;
         }break;}
     case WM_TIMER:{
+        if(wp==2){KillTimer(hwnd,2);if(!s->busy)rebuild(*s,s->directory,read_edit(hwnd,Search),s->sortColumn,s->descending);return 0;}
         if(wp!=1)break;
         bool done;{std::lock_guard guard(s->lock);done=s->done;}
         if(done){
@@ -526,17 +653,19 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(s->closing){DestroyWindow(hwnd);return 0;}
             if(s->error.empty()){
                 if(s->pendingReady){
-                    bool keep=s->message==L"Updating archive" && s->current==s->pendingPath;
                     s->current=std::move(s->pendingPath);s->currentRevision=s->pendingRevision;s->currentFormat=std::move(s->pendingFormat);s->entries=std::move(s->pending);
-                    if(keep)rebuild(*s);else navigate(*s,{});
-                }else SetWindowTextW(s->status,L"Completed");
-            }else{SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);}
+                }
+                if(s->pendingView)publish_view(*s);else SetWindowTextW(s->status,L"Completed");
+            }else{
+                s->pending.clear();s->pendingRows.clear();
+                s->resetting=true;SetWindowTextW(s->search,s->query.c_str());s->resetting=false;
+                SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");
+                if(!s->progress.cancel)MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);
+            }
+            SendMessageW(s->meter,PBM_SETPOS,0,0);
+            SetWindowTextW(s->metrics,L"");
             controls(*s);InvalidateRect(hwnd,nullptr,FALSE);
-        }else{
-            auto total=s->progress.total.load(),n=s->progress.completed.load();
-            auto text=s->progress.cancel?std::wstring(L"Cancelling…"):s->message+(total?L"  "+std::to_wstring(static_cast<int>(std::min(100.0,100.0*static_cast<double>(n)/static_cast<double>(total))))+L"%":L"…");
-            SetWindowTextW(s->status,text.c_str());
-        }return 0;}
+        }else update_progress(*s);return 0;}
     case WM_CLOSE:if(s->busy){s->closing=true;s->progress.cancel=true;return 0;}DestroyWindow(hwnd);return 0;
     case WM_DESTROY:PostQuitMessage(0);return 0;
     }
@@ -546,7 +675,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     if(!supported()){MessageBoxW(nullptr,L"Windows 11 25H2 (build 26200) or newer is required.",L"chaos.zip",MB_ICONERROR);return 1;}
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
-    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
+    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
     State s;
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
