@@ -81,3 +81,8 @@ UI composition batch: separate window handles, render resources, Shell icon cach
 and portable configuration session; split control creation and owner drawing out
 of the message handler. GDI fonts use RAII, configuration writes have explicit
 field mutations, and single-instance toggling is serialized across processes.
+
+Shell integration: copy-only drag-out of selected archive entries, lazy staged
+extraction, selection and safe path validation, progress/password/cancellation,
+and independent CF_HDROP format and model tests. File associations and virtual
+stream/async drag-out remain follow-up work.

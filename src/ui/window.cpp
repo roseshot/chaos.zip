@@ -5,6 +5,7 @@
 #include "ui/workspace.hpp"
 #include "ui/jobs.hpp"
 #include "ui/operations.hpp"
+#include "ui/drag_out.hpp"
 #include <shellapi.h>
 #include <algorithm>
 #include <cstring>
@@ -225,6 +226,14 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } catch (...) {
                 return CDRF_DODEFAULT;
             }
+        }
+        if (h->idFrom == Entries && h->code == LVN_BEGINDRAG && !s->busy) {
+            try {
+                drag_out(*s, reinterpret_cast<NMLISTVIEW*>(lp)->iItem);
+            } catch (const std::exception& e) {
+                MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+            }
+            return 0;
         }
         if (h->idFrom == Entries && h->code == LVN_COLUMNCLICK && !s->busy) {
             auto column = reinterpret_cast<NMLISTVIEW*>(lp)->iSubItem;

@@ -42,3 +42,8 @@ reads and writes under one lock. The active IPC mode still changes on restart.
 The text-render module takes RenderResources and appearance preferences, not the
 full UI State. Font discovery, fallback and text layout are independent of the
 workspace, configuration storage and job controller.
+
+Shell transfer separates the selection-only export plan (model/export), native
+OLE CF_HDROP packaging and copy-only drag source (platform/file_drag), and
+GUI-mediated extraction (ui/drag_out). The OLE object retains the staged data
+and never advertises asynchronous transfer or move semantics.

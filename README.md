@@ -257,7 +257,7 @@ These are exploit mitigations, not DRM or a guarantee against privileged memory
 access. The upstream DLL is not rebuilt, and no policy explicitly bans debugging, accessibility tools,
 child processes or unsigned official DLLs. CI prints PE load-config
 metadata and runtime mitigation status; unsupported runtime policies are not a
-startup gate. Explorer drag-out and association registration remain follow-up.
+startup gate. File association registration remains follow-up.
 
 ### Single instance / independent processes
 
@@ -321,3 +321,17 @@ after the first successful publication. The same path is replaced on subsequent 
 runs; dated folders, additional nightly packages, GitHub Releases and Actions Artifacts are
 not created. Git history still retains previously committed snapshots. Failed or stale runs
 leave the last successful snapshot intact.
+
+### Explorer drag-out
+
+Select archive files or folders and drag them from the file list to Explorer or
+another application accepting CF_HDROP. The OLE transfer is copy-only. Data is
+materialized on demand through the existing selected extraction engine into a
+unique temporary directory, with password prompts, cancellation and progress.
+Directory selections include their descendants; overlapping selections are
+coalesced. No files are deleted from the source archive. Temporary data is owned
+by the synchronous data object and removed when released. Targets that request
+data during hover can initiate extraction before the mouse is released. This
+implementation uses physical staged files rather than virtual streams and does
+not negotiate asynchronous Shell data extraction. Large selections need temporary
+disk space in addition to the destination. Shell decides destination conflicts.

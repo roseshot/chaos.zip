@@ -6,6 +6,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winternl.h>
 #include <shellapi.h>
+#include <ole2.h>
 #include <utility>
 
 namespace chaoszip::ui {
@@ -30,6 +31,9 @@ int run(HINSTANCE instance, int show) {
     } catch (...) {
         return 1;
     }
+    if (FAILED(OleInitialize(nullptr)))
+        return 1;
+    struct OleLifetime { ~OleLifetime() { OleUninitialize(); } } ole;
     INITCOMMONCONTROLSEX cc{sizeof(cc),
                             ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
     InitCommonControlsEx(&cc);

@@ -16,6 +16,9 @@ int main(int argc, char** argv) {
             preferences();
             paths_and_browser();
             workspace_and_tasks();
+            shell_transfer();
+        } else if (suite == "shell") {
+            shell_transfer();
         } else if (suite == "workspace") {
             workspace_and_tasks();
         } else if (suite == "preferences") {

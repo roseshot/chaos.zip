@@ -1,5 +1,6 @@
 #include "archive/archive.hpp"
 #include "model/browser.hpp"
+#include "model/export.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -265,6 +266,22 @@ void roundtrip() {
     auto selectedOut = root / L"selected";
     extract(arc, selectedOut, p, Conflict::fail, ReadOptions{.indices = chosen});
     require(fs::exists(selectedOut / L"folder" / L"child.txt") && !fs::exists(selectedOut / L"folder" / L"empty"));
+    // A drag from inside a folder exports just the selected leaf, whereas
+    // dragging the folder exports its whole subtree, including empty folders.
+    const auto exportEntries = list(arc, p);
+    const auto rootRows = browse(exportEntries);
+    const auto folderRow = std::ranges::find_if(rootRows, [](const BrowserRow& row) {
+        return row.directory && row.path == L"folder";
+    });
+    require(folderRow != rootRows.end());
+    const auto folderPlan = model::export_plan(exportEntries, std::span{&*folderRow, size_t{1}});
+    require(folderPlan.roots == std::vector<fs::path>{L"folder"});
+    const auto dragOut = root / L"drag-out";
+    extract(arc, dragOut, p, Conflict::fail, ReadOptions{.indices = folderPlan.indices, .restore_metadata = false});
+    require(fs::is_regular_file(dragOut / L"folder" / L"child.txt"));
+    require(fs::is_directory(dragOut / L"folder" / L"empty"));
+    require(!fs::exists(dragOut / L"hello.txt"));
+
     const auto password = std::wstring(L"test-password");
     const ReadOptions read{.password = [&] { return std::optional{password}; }};
     auto encrypted = root / L"encrypted.7z";
