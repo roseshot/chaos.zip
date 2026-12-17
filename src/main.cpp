@@ -84,7 +84,7 @@ constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,
     Test,      Cancel,     Rename,       NewFolder,  Refresh,      Up,          ActivateEntry,   SelectAll,
     CopyPaths, Properties, OpenEntry,    OpenNested, PreviousPage, NextPage,    Appearance,      HotkeySettings,
-    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive, SingleInstance};
+    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive,   SingleInstance};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -1157,7 +1157,10 @@ void append_tab(State& s) {
 void new_tab(State& s) {
     if (s.busy)
         return;
-    if (!s.singleInstance) { inst::launch(s.executable, {}); return; }
+    if (!s.singleInstance) {
+        inst::launch(s.executable, {});
+        return;
+    }
     append_tab(s);
     restore_tab_view(s);
 }
@@ -1776,7 +1779,8 @@ bool dispatch_shortcut(State& s, const MSG& message) {
             return false;
     }
     if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
-        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance && s.current.empty())
+        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance &&
+        s.current.empty())
         return false;
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
@@ -2350,9 +2354,9 @@ void drain_requests(State& s) {
     if (request.paths.size() == 1 && fs::is_regular_file(request.paths.front())) {
         open_archive(s, std::move(request.paths.front()), std::move(request.format));
     } else if (request.format.empty() && std::ranges::all_of(request.paths, [](const auto& path) {
-        std::error_code ec;
-        return fs::is_regular_file(path, ec);
-    })) {
+                   std::error_code ec;
+                   return fs::is_regular_file(path, ec);
+               })) {
         // Multiple archives opened through Explorer/CLI are independent opens.
         for (auto it = request.paths.rbegin(); it != request.paths.rend(); ++it)
             s.openRequests.push_front(inst::Request{{}, {std::move(*it)}});
@@ -2363,12 +2367,19 @@ void drain_requests(State& s) {
 inst::Request startup_request() {
     int argc{};
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) throw std::runtime_error("Cannot read command line");
-    struct Free { LPWSTR* argv; ~Free() { LocalFree(argv); } } free{argv};
+    if (!argv)
+        throw std::runtime_error("Cannot read command line");
+    struct Free {
+        LPWSTR* argv;
+        ~Free() {
+            LocalFree(argv);
+        }
+    } free{argv};
     inst::Request request;
     int first = 1;
     if (argc >= 2 && std::wstring_view(argv[1]) == L"--open-format") {
-        if (argc != 4) throw std::runtime_error("Invalid archive format argument");
+        if (argc != 4)
+            throw std::runtime_error("Invalid archive format argument");
         request.format = argv[2];
         first = 3;
     }
@@ -2390,8 +2401,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (!s->singleInstance || !s->coordinator || s->closing || !lp)
             return FALSE;
         const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
-        if (data->dwData != inst::copydata_tag || !data->lpData || !data->cbData ||
-            data->cbData % sizeof(wchar_t) != 0)
+        if (data->dwData != inst::copydata_tag || !data->lpData || !data->cbData || data->cbData % sizeof(wchar_t) != 0)
             return FALSE;
         try {
             // Copy data while the synchronous message is live. Treat it solely
@@ -2399,12 +2409,15 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             std::vector<wchar_t> payload(data->cbData / sizeof(wchar_t));
             memcpy(payload.data(), data->lpData, data->cbData);
             auto request = inst::decode(payload);
-            if (!request) return FALSE;
+            if (!request)
+                return FALSE;
             if (!request->paths.empty()) {
-                if (!SetTimer(hwnd, 3, 150, nullptr)) return FALSE;
+                if (!SetTimer(hwnd, 3, 150, nullptr))
+                    return FALSE;
                 s->openRequests.push_back(std::move(*request));
             }
-            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            if (IsIconic(hwnd))
+                ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
             return TRUE;
         } catch (...) {
@@ -2703,9 +2716,13 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER: {
         if (wp == 3) {
-            try { drain_requests(*s); }
-            catch (const std::exception& e) { MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR); }
-            if (s->openRequests.empty()) KillTimer(hwnd, 3);
+            try {
+                drain_requests(*s);
+            } catch (const std::exception& e) {
+                MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+            }
+            if (s->openRequests.empty())
+                KillTimer(hwnd, 3);
             return 0;
         }
         if (wp == 2) {
@@ -2809,7 +2826,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:
         if (!s->closing && !s->openRequests.empty() &&
             MessageBoxW(hwnd, L"Close and discard pending archive open requests?", L"chaos.zip",
-                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return 0;
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            return 0;
         s->openRequests.clear();
         if (s->busy) {
             s->closing = true;
@@ -2819,7 +2837,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        if (s->coordinator) s->coordinator->unpublish(hwnd);
+        if (s->coordinator)
+            s->coordinator->unpublish(hwnd);
         PostQuitMessage(0);
         return 0;
     }
@@ -2857,12 +2876,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     inst::Request request;
     try {
-        if (s.executable.empty()) throw std::runtime_error("Cannot locate executable");
+        if (s.executable.empty())
+            throw std::runtime_error("Cannot locate executable");
         request = startup_request();
         s.singleInstance = s.config.single_instance;
         if (s.singleInstance) {
             s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
-            if (!s.coordinator->acquire_or_forward(request, s.executable)) return 0;
+            if (!s.coordinator->acquire_or_forward(request, s.executable))
+                return 0;
         }
     } catch (const std::exception& e) {
         MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
@@ -2881,7 +2902,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (!hwnd)
         return 1;
     try {
-        if (s.coordinator) s.coordinator->publish(hwnd);
+        if (s.coordinator)
+            s.coordinator->publish(hwnd);
     } catch (const std::exception& e) {
         MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
         DestroyWindow(hwnd);

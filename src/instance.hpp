@@ -23,6 +23,7 @@ class Coordinator {
     HANDLE mutex_{};
     bool owner_{};
     std::wstring name_;
+
 public:
     explicit Coordinator(std::wstring name);
     ~Coordinator();

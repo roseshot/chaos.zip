@@ -67,14 +67,16 @@ Settings parse(std::string_view text) {
         if (!line.empty() && line.back() == '\r')
             line.remove_suffix(1);
         if (line.starts_with('[')) {
-            section = line == "[general]" ? Section::general
+            section = line == "[general]"      ? Section::general
                       : line == "[appearance]" ? Section::appearance
-                      : line == "[hotkeys]"  ? Section::hotkeys
-                                             : Section::unknown;
+                      : line == "[hotkeys]"    ? Section::hotkeys
+                                               : Section::unknown;
         } else if (!line.empty() && !line.starts_with(';') && !line.starts_with('#')) {
             if (section == Section::general) {
-                if (line == "single_instance=1") singleInstance = true;
-                else if (line == "single_instance=0") singleInstance = false;
+                if (line == "single_instance=1")
+                    singleInstance = true;
+                else if (line == "single_instance=0")
+                    singleInstance = false;
             }
             auto* destination = section == Section::appearance ? &appearanceText
                                 : section == Section::hotkeys  ? &hotkeyText
@@ -125,18 +127,30 @@ void save_section(const fs::path& path, const Settings& settings, Section sectio
     struct Lock {
         HANDLE mutex{};
         bool owned{};
-        ~Lock() { if (owned) ReleaseMutex(mutex); if (mutex) CloseHandle(mutex); }
+        ~Lock() {
+            if (owned)
+                ReleaseMutex(mutex);
+            if (mutex)
+                CloseHandle(mutex);
+        }
     } lock{CreateMutexW(nullptr, FALSE, name.c_str())};
-    if (!lock.mutex) throw std::runtime_error("Cannot synchronize configuration");
+    if (!lock.mutex)
+        throw std::runtime_error("Cannot synchronize configuration");
     auto status = WaitForSingleObject(lock.mutex, 5000);
     if (status != WAIT_OBJECT_0 && status != WAIT_ABANDONED)
         throw std::runtime_error("Configuration is busy");
     lock.owned = true;
     auto current = load(path);
     switch (section) {
-    case Section::general: current.single_instance = settings.single_instance; break;
-    case Section::appearance: current.appearance = settings.appearance; break;
-    case Section::hotkeys: current.hotkeys = settings.hotkeys; break;
+    case Section::general:
+        current.single_instance = settings.single_instance;
+        break;
+    case Section::appearance:
+        current.appearance = settings.appearance;
+        break;
+    case Section::hotkeys:
+        current.hotkeys = settings.hotkeys;
+        break;
     }
     save(path, current);
 }
