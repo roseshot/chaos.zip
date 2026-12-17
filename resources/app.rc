@@ -2,6 +2,7 @@
 1 RT_MANIFEST "app.manifest"
 
 #include "dialogs.h"
+IDI_CHAOSZIP ICON "chaoszip.ico"
 IDD_PASSWORD DIALOGEX 0, 0, 232, 75
 STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Archive password"

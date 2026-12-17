@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cwchar>
 #include <deque>
+#include <unordered_map>
 
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
@@ -154,6 +155,9 @@ struct State : ArchiveView {
     double textScale = 1.0, layoutScale = 1.0;
     std::wstring uiFamily, listFamily, monoFamily, cjkFamily;
     HFONT uiFont{}, listFont{}, monoFont{};
+    HIMAGELIST shellImages{}; // Borrowed from the Shell; never destroy.
+    int folderImage = -1, genericImage = -1;
+    std::unordered_map<std::wstring, int> fileImages;
     ~State() {
         if (uiFont)
             DeleteObject(uiFont);
@@ -572,6 +576,76 @@ void toggle_size_units(State& s) {
         SetWindowTextW(s.status, L"Size units changed for this session; could not save configuration.");
     }
 }
+// Query only synthetic names and attributes, never archive-controlled paths
+// or extracted files. The system owns the shared image list.
+int shell_image(State& s, const wchar_t* name, DWORD attributes) {
+    SHFILEINFOW info{};
+    auto images = reinterpret_cast<HIMAGELIST>(
+        SHGetFileInfoW(name, attributes, &info, sizeof(info),
+                       SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
+    if (!images)
+        return -1;
+    if (!s.shellImages) {
+        s.shellImages = images;
+        ListView_SetImageList(s.list, images, LVSIL_SMALL);
+    }
+    return images == s.shellImages ? info.iIcon : -1;
+}
+void refresh_file_images(State& s) {
+    s.fileImages.clear();
+    s.genericImage = shell_image(s, L"file", FILE_ATTRIBUTE_NORMAL);
+    s.folderImage = shell_image(s, L"folder", FILE_ATTRIBUTE_DIRECTORY);
+}
+int row_image(State& s, size_t index) {
+    if (index >= s.rows.size())
+        return -1;
+    const auto& row = s.rows[index];
+    if (row.directory)
+        return s.folderImage;
+    auto name = std::wstring_view(row.name);
+    auto slash = name.find_last_of(L"\\/");
+    if (slash != name.npos)
+        name.remove_prefix(slash + 1);
+    auto dot = name.find_last_of(L'.');
+    if (dot == name.npos || dot == 0 || dot + 1 == name.size())
+        return s.genericImage;
+    auto extension = name.substr(dot);
+    // SHGetFileInfo's path argument is MAX_PATH-limited. Reject characters
+    // that could turn the synthetic name into a path or alternate stream.
+    if (extension.size() >= MAX_PATH - 5 ||
+        extension.find_first_of(L"\\/:*?\"<>|") != extension.npos ||
+        std::ranges::any_of(extension, [](wchar_t c) { return c < 32; }))
+        return s.genericImage;
+    std::wstring key(extension);
+    CharLowerBuffW(key.data(), static_cast<DWORD>(key.size()));
+    if (auto found = s.fileImages.find(key); found != s.fileImages.end())
+        return found->second;
+    auto synthetic = L"file" + key;
+    auto image = shell_image(s, synthetic.c_str(), FILE_ATTRIBUTE_NORMAL);
+    if (image < 0)
+        image = s.genericImage;
+    s.fileImages.emplace(std::move(key), image);
+    return image;
+}
+void draw_file_image(State& s, HDC dc, RECT rect, int image, COLORREF background) {
+    auto brush = CreateSolidBrush(background);
+    if (brush) {
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+    }
+    if (!s.shellImages || image < 0)
+        return;
+    int size = std::min({s.px(18), static_cast<int>(rect.bottom - rect.top) - 2,
+                         static_cast<int>(rect.right - rect.left) - 2});
+    if (size <= 0)
+        return;
+    auto icon = ImageList_GetIcon(s.shellImages, image, ILD_TRANSPARENT);
+    if (!icon)
+        return;
+    DrawIconEx(dc, rect.left + (rect.right - rect.left - size) / 2,
+               rect.top + (rect.bottom - rect.top - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+    DestroyIcon(icon);
+}
 LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
     switch (draw.nmcd.dwDrawStage) {
     case CDDS_PREPAINT:
@@ -597,9 +671,19 @@ LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
         const auto selected = (ListView_GetItemState(s.list, index, LVIS_SELECTED) & LVIS_SELECTED) != 0;
         auto fg = selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s.fg(),
              bg = selected ? GetSysColor(COLOR_HIGHLIGHT) : s.panel();
-        auto text = cell_text(s, s.pageStart + static_cast<size_t>(index), draw.iSubItem);
-        if (draw_cell(s, draw.nmcd.hdc, rect, text, s.listText.Get(), fg, bg,
+        auto rowIndex = s.pageStart + static_cast<size_t>(index);
+        auto text = cell_text(s, rowIndex, draw.iSubItem);
+        auto textRect = rect;
+        int image = draw.iSubItem == 0 ? row_image(s, rowIndex) : -1;
+        if (image >= 0 && s.shellImages)
+            textRect.left = std::min(textRect.right, textRect.left + s.px(26));
+        if (draw_cell(s, draw.nmcd.hdc, textRect, text, s.listText.Get(), fg, bg,
                       draw.iSubItem == 1 || draw.iSubItem == 3)) {
+            if (image >= 0 && s.shellImages) {
+                auto iconRect = rect;
+                iconRect.right = textRect.left;
+                draw_file_image(s, draw.nmcd.hdc, iconRect, image, bg);
+            }
             if (draw.iSubItem == 0 && (draw.nmcd.uItemState & CDIS_FOCUS) && GetFocus() == s.list)
                 DrawFocusRect(draw.nmcd.hdc, &rect);
             return CDRF_SKIPDEFAULT;
@@ -2483,7 +2567,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Search), nullptr, nullptr);
         SendMessageW(s->search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search this folder"));
         s->list = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS,
                                   0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Entries), nullptr, nullptr);
         ListView_SetExtendedListViewStyle(s->list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
         constexpr std::array cols{L"Name", L"Size", L"Type", L"Packed", L"Encrypted"};
@@ -2494,6 +2578,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             c.cx = 100;
             ListView_InsertColumn(s->list, i, &c);
         }
+        refresh_file_images(*s);
         update_size_headers(*s);
         s->status = CreateWindowW(L"STATIC", s->message.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0, hwnd,
                                   reinterpret_cast<HMENU>(Status), nullptr, nullptr);
@@ -2739,10 +2824,21 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (h->idFrom == Entries && h->code == LVN_GETDISPINFOW) {
             auto* d = reinterpret_cast<NMLVDISPINFOW*>(lp);
             auto i = d->item.iItem;
-            if ((d->item.mask & LVIF_TEXT) && i >= 0 && s->pageStart + static_cast<size_t>(i) < s->rows.size()) {
-                auto text = cell_text(*s, s->pageStart + static_cast<size_t>(i), d->item.iSubItem);
-                if (d->item.pszText && d->item.cchTextMax > 0)
-                    lstrcpynW(d->item.pszText, text.c_str(), d->item.cchTextMax);
+            if (i >= 0 && s->pageStart + static_cast<size_t>(i) < s->rows.size()) {
+                auto index = s->pageStart + static_cast<size_t>(i);
+                try {
+                    if ((d->item.mask & LVIF_TEXT) && d->item.pszText && d->item.cchTextMax > 0) {
+                        auto text = cell_text(*s, index, d->item.iSubItem);
+                        lstrcpynW(d->item.pszText, text.c_str(), d->item.cchTextMax);
+                    }
+                    if (d->item.mask & LVIF_IMAGE)
+                        d->item.iImage = row_image(*s, index);
+                } catch (...) {
+                    if ((d->item.mask & LVIF_TEXT) && d->item.pszText && d->item.cchTextMax > 0)
+                        d->item.pszText[0] = L'\0';
+                    if (d->item.mask & LVIF_IMAGE)
+                        d->item.iImage = I_IMAGENONE;
+                }
             }
             return 0;
         }
@@ -2923,13 +3019,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
         return 1;
     }
-    WNDCLASSW wc{};
+    WNDCLASSEXW wc{sizeof(wc)};
     wc.hInstance = instance;
     wc.lpfnWndProc = wnd;
     wc.lpszClassName = L"chaoszip.Main";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    if (!RegisterClassW(&wc))
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP));
+    if (!wc.hIcon)
+        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIconSm = reinterpret_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    if (!RegisterClassExW(&wc))
         return 1;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"chaos.zip", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                               CW_USEDEFAULT, 900, 620, nullptr, nullptr, instance, &s);

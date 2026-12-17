@@ -64,3 +64,7 @@ Single-instance preference: installation/user/session-scoped rendezvous, path-on
 open requests and deferred UI queue, independent process launching when disabled,
 section-level config saves, startup and IPC serialization tests, and actual
 cross-process GUI smoke tests. Mode changes require closing all instances first.
+
+Native icon batch: embedded multi-resolution ICO and DPI-aware Shell file/folder
+icons, lazily cached by extension, using synthetic paths and system image-list
+ownership. GUI capture verifies the presence of executable and list icons.

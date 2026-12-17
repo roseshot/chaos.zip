@@ -297,3 +297,12 @@ and future instances load it from `[general] size_base` in `chaoszip.ini`.
 Column headers indicate IEC/SI; header clicks still sort and file size cells
 never launch the associated application on double-click. Folder sizes stay blank.
 Properties retain exact bytes and rates/capacities follow the same preference.
+
+### Native icons
+
+The executable embeds an original multi-resolution archive-box icon (16–256 px)
+for Explorer, title bar and taskbar. Archive list rows use Windows Shell file-type
+and folder icons. Icons are resolved lazily by extension from synthetic names and
+attributes, without extracting or opening archive contents. The native system
+image list is borrowed, never destroyed; custom drawing scales the icon to the
+current row height and DPI while retaining native text/image fallback.

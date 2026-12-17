@@ -114,6 +114,17 @@ public static class ChaosGui {
         return SendMessageTimeout(list,0x0201,(IntPtr)1,point,2,10000,out result)!=IntPtr.Zero &&
                SendMessageTimeout(list,0x0202,IntPtr.Zero,point,2,10000,out result)!=IntPtr.Zero;
     }
+    public static bool HasFileImages(IntPtr list) {
+        IntPtr images;
+        return SendMessageTimeout(list,0x1002,(IntPtr)1,IntPtr.Zero,2,1000,out images)!=IntPtr.Zero && images!=IntPtr.Zero;
+    }
+    public static bool HasAppIcon(IntPtr hwnd) {
+        IntPtr icon;
+        if(SendMessageTimeout(hwnd,0x007F,IntPtr.Zero,IntPtr.Zero,2,1000,out icon)!=IntPtr.Zero && icon!=IntPtr.Zero)return true;
+        // Class icons are used when WM_GETICON has no explicit per-window icon.
+        return GetClassLongPtr(hwnd,-14)!=IntPtr.Zero;
+    }
+    [DllImport("user32.dll",EntryPoint="GetClassLongPtrW")] private static extern IntPtr GetClassLongPtr(IntPtr hwnd,int index);
     public static long ListCount(IntPtr list) {
         IntPtr count;
         if(SendMessageTimeout(list,0x1004,IntPtr.Zero,IntPtr.Zero,2,1000,out count)==IntPtr.Zero)return -1;
@@ -306,6 +317,7 @@ try {
             if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
             [void](Wait-Until { [ChaosGui]::IsWindowEnabled($list) -and [ChaosGui]::ListCount($list) -ge 4 } 'archive fixture loaded')
             Write-Host "Fixture entry count: $([ChaosGui]::ListCount($list))"
+            if (-not [ChaosGui]::HasFileImages($list) -or -not [ChaosGui]::HasAppIcon($main)) { throw 'Native icon resources missing' }
             $width = [Math]::Min(1100,[ChaosGui]::GetSystemMetrics(0)-40)
             $height = [Math]::Min(700,[ChaosGui]::GetSystemMetrics(1)-70)
             if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
