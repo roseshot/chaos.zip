@@ -14,8 +14,7 @@ struct Registration {
 [[nodiscard]] Registration registered(HKEY root = HKEY_CURRENT_USER);
 // The root parameter allows isolated registry tests. In production, only
 // HKCU is used. These functions never modify default associations/UserChoice.
-void register_types(const std::filesystem::path&, std::span<const std::wstring>,
-                    HKEY root = HKEY_CURRENT_USER);
+void register_types(const std::filesystem::path&, std::span<const std::wstring>, HKEY root = HKEY_CURRENT_USER);
 void unregister_types(HKEY root = HKEY_CURRENT_USER);
 void notify_associations() noexcept;
 [[nodiscard]] bool open_default_apps(HWND owner) noexcept;

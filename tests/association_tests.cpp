@@ -18,19 +18,20 @@ struct IsolatedRegistry {
         require(StringFromGUID2(id, text, 40) > 0);
         path = std::wstring(L"Software\\chaoszip-test-") + text;
         DWORD disposition{};
-        require(RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE,
-                                KEY_ALL_ACCESS, nullptr, &root, &disposition) == ERROR_SUCCESS);
+        require(RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS,
+                                nullptr, &root, &disposition) == ERROR_SUCCESS);
         require(disposition == REG_CREATED_NEW_KEY);
     }
     ~IsolatedRegistry() {
-        if (root) RegCloseKey(root);
+        if (root)
+            RegCloseKey(root);
         RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
     }
     void put(const wchar_t* path, const wchar_t* name, const wchar_t* value) {
         HKEY key{};
         require(RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS);
         auto result = RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value),
-                                    static_cast<DWORD>((std::wstring_view(value).size() + 1) * sizeof(wchar_t)));
+                                     static_cast<DWORD>((std::wstring_view(value).size() + 1) * sizeof(wchar_t)));
         RegCloseKey(key);
         require(result == ERROR_SUCCESS);
     }
@@ -43,7 +44,8 @@ struct IsolatedRegistry {
     bool exists(const wchar_t* path) {
         HKEY key{};
         auto result = RegOpenKeyExW(root, path, 0, KEY_READ, &key);
-        if (key) RegCloseKey(key);
+        if (key)
+            RegCloseKey(key);
         return result == ERROR_SUCCESS;
     }
 };
@@ -75,7 +77,8 @@ void shell_associations() {
     require(test.equals(zipOpen, L"chaoszip.Archive", L""));
     require(test.equals(L"Software\\Classes\\chaoszip.Archive\\shell\\open\\command", nullptr,
                         L"\"C:\\Portable Folder\\chaos.zip.exe\" \"%1\""));
-    require(test.equals(L"Software\\Classes\\chaoszip.Archive\\Capabilities\\FileAssociations", L".zip", L"chaoszip.Archive"));
+    require(test.equals(L"Software\\Classes\\chaoszip.Archive\\Capabilities\\FileAssociations", L".zip",
+                        L"chaoszip.Archive"));
     require(test.equals(apps, L"chaos.zip", L"Software\\Classes\\chaoszip.Archive\\Capabilities"));
     require(test.exists(zipVerb) && test.exists(zipOther));
     const std::array<std::wstring, 1> next{L".tar"};
@@ -84,15 +87,16 @@ void shell_associations() {
     require(shell::registered(test.root).executable == moved);
     require(shell::registered(test.root).extensions == std::vector<std::wstring>{L".tar"});
     require(!test.exists(zipVerb) && !test.equals(zipOpen, L"chaoszip.Archive", L""));
-    require(test.equals(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.Open\\command",
-                        nullptr, L"\"C:\\New Location\\chaos.zip.exe\" \"%1\""));
+    require(test.equals(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.Open\\command", nullptr,
+                        L"\"C:\\New Location\\chaos.zip.exe\" \"%1\""));
     shell::unregister_types(test.root);
     shell::unregister_types(test.root); // idempotent
     require(!test.exists(L"Software\\Classes\\chaoszip.Archive"));
     require(!test.exists(L"Software\\Classes\\SystemFileAssociations\\.tar\\shell\\chaoszip.Open"));
     require(!test.equals(apps, L"chaos.zip", L"Software\\Classes\\chaoszip.Archive\\Capabilities"));
     require(test.equals(apps, L"Other app", L"Other.Capabilities"));
-    require(test.equals(zip, nullptr, L"Other.Zip") && test.equals(zipOpen, L"Other.Zip", L"") && test.exists(zipOther));
+    require(test.equals(zip, nullptr, L"Other.Zip") && test.equals(zipOpen, L"Other.Zip", L"") &&
+            test.exists(zipOther));
     require(test.equals(choices, L"ProgId", L"Other.Zip"));
 }
 }

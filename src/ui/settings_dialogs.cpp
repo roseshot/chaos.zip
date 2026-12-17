@@ -285,8 +285,8 @@ bool dispatch_shortcut(State& s, const MSG& message) {
             return false;
     }
     if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
-        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance && id != ShellSettings &&
-        s.workspace.active().current.empty())
+        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance &&
+        id != ShellSettings && s.workspace.active().current.empty())
         return false;
     if (!s.workspace.active().parents.empty() &&
         (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))

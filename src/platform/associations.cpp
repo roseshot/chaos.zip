@@ -26,19 +26,25 @@ struct Key {
     Key(const Key&) = delete;
     Key& operator=(const Key&) = delete;
     Key(Key&& other) noexcept : value(std::exchange(other.value, nullptr)) {}
-    ~Key() { if (value) RegCloseKey(value); }
+    ~Key() {
+        if (value)
+            RegCloseKey(value);
+    }
 };
-bool missing(LSTATUS code) noexcept { return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND; }
+bool missing(LSTATUS code) noexcept {
+    return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+}
 void check(LSTATUS code) {
     if (code != ERROR_SUCCESS)
         throw std::system_error(static_cast<int>(code), std::system_category(), "Shell registration");
 }
 Key open(HKEY root, const std::wstring& path, REGSAM access, bool create = false) {
     Key key;
-    auto code = create ? RegCreateKeyExW(root, path.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, access,
-                                        nullptr, &key.value, nullptr)
+    auto code = create ? RegCreateKeyExW(root, path.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, access, nullptr,
+                                         &key.value, nullptr)
                        : RegOpenKeyExW(root, path.c_str(), 0, access, &key.value);
-    if (!create && missing(code)) return key;
+    if (!create && missing(code))
+        return key;
     check(code);
     return key;
 }
@@ -52,26 +58,33 @@ void put(HKEY root, const std::wstring& path, const wchar_t* name, const std::ws
 std::wstring read(HKEY root, const std::wstring& path, const wchar_t* name) {
     DWORD bytes{};
     auto code = RegGetValueW(root, path.c_str(), name, RRF_RT_REG_SZ, nullptr, nullptr, &bytes);
-    if (missing(code)) return {};
+    if (missing(code))
+        return {};
     check(code);
-    if (bytes % sizeof(wchar_t) || !bytes) throw std::runtime_error("Invalid registration value");
+    if (bytes % sizeof(wchar_t) || !bytes)
+        throw std::runtime_error("Invalid registration value");
     std::wstring value(bytes / sizeof(wchar_t), L'\0');
     check(RegGetValueW(root, path.c_str(), name, RRF_RT_REG_SZ, nullptr, value.data(), &bytes));
     value.resize(bytes / sizeof(wchar_t));
-    while (!value.empty() && value.back() == L'\0') value.pop_back();
-    if (value.find(L'\0') != value.npos) throw std::runtime_error("Invalid registration value");
+    while (!value.empty() && value.back() == L'\0')
+        value.pop_back();
+    if (value.find(L'\0') != value.npos)
+        throw std::runtime_error("Invalid registration value");
     return value;
 }
 void erase_value(HKEY root, const std::wstring& path, const wchar_t* name) {
     auto key = open(root, path, KEY_SET_VALUE);
-    if (!key.value) return;
+    if (!key.value)
+        return;
     auto code = RegDeleteValueW(key.value, name);
-    if (!missing(code)) check(code);
+    if (!missing(code))
+        check(code);
 }
 void erase_tree(HKEY root, const std::wstring& path) {
     // RegDeleteTree removes the named subtree, not its parent or siblings.
     auto code = RegDeleteTreeW(root, path.c_str());
-    if (!missing(code)) check(code);
+    if (!missing(code))
+        check(code);
 }
 std::wstring verb(const std::wstring& ext) {
     return std::wstring(classes) + L"SystemFileAssociations\\" + ext + L"\\shell\\chaoszip.Open";
@@ -82,7 +95,8 @@ std::wstring open_with(const std::wstring& ext) {
 std::wstring joined(std::span<const std::wstring> values) {
     std::wstring out;
     for (const auto& v : values) {
-        if (!out.empty()) out += L' ';
+        if (!out.empty())
+            out += L' ';
         out += v;
     }
     return out;
@@ -91,8 +105,10 @@ std::vector<std::wstring> split(std::wstring_view input) {
     std::vector<std::wstring> result;
     while (!input.empty()) {
         auto n = input.find(L' ');
-        if (n != 0) result.emplace_back(input.substr(0, n));
-        if (n == input.npos) break;
+        if (n != 0)
+            result.emplace_back(input.substr(0, n));
+        if (n == input.npos)
+            break;
         input.remove_prefix(n + 1);
     }
     return result;
@@ -110,25 +126,27 @@ std::vector<std::wstring> normalize_extensions(std::span<const std::wstring> ext
         // One registry path component only; upstream pseudo-patterns are not
         // Windows filename extensions. Do not allow registry separators.
         if (ext.empty() || !std::ranges::all_of(ext, [](wchar_t ch) {
-                return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
-                       (ch >= L'0' && ch <= L'9') || ch == L'_' || ch == L'-' || ch == L'+';
+                return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') || (ch >= L'0' && ch <= L'9') ||
+                       ch == L'_' || ch == L'-' || ch == L'+';
             }))
             continue;
-        for (auto& ch : ext) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+        for (auto& ch : ext)
+            if (ch >= L'A' && ch <= L'Z')
+                ch += L'a' - L'A';
         unique.insert(L"." + ext);
     }
     return {unique.begin(), unique.end()};
 }
 Registration registered(HKEY root) {
-    return {read(root, metadata, L"Executable"),
-            normalize_extensions(split(read(root, metadata, L"Extensions")))};
+    return {read(root, metadata, L"Executable"), normalize_extensions(split(read(root, metadata, L"Extensions")))};
 }
 void register_types(const std::filesystem::path& executable, std::span<const std::wstring> extensions, HKEY root) {
     if (!executable.is_absolute() || executable.native().find(L'"') != std::wstring::npos ||
         executable.native().find(L'\0') != std::wstring::npos)
         throw std::invalid_argument("Invalid executable path");
     auto selected = normalize_extensions(extensions);
-    if (selected.empty()) throw std::invalid_argument("Select at least one file extension");
+    if (selected.empty())
+        throw std::invalid_argument("Select at least one file extension");
     const auto previous = registered(root);
     std::set<std::wstring> known(previous.extensions.begin(), previous.extensions.end());
     known.insert(selected.begin(), selected.end());
@@ -157,14 +175,17 @@ void register_types(const std::filesystem::path& executable, std::span<const std
         put(root, path + L"\\command", nullptr, command);
     }
     for (const auto& ext : previous.extensions)
-        if (!std::ranges::binary_search(selected, ext)) remove_extension(root, ext);
+        if (!std::ranges::binary_search(selected, ext))
+            remove_extension(root, ext);
     put(root, registeredApps, appName, capabilities);
     put(root, metadata, L"Extensions", joined(selected));
 }
 void unregister_types(HKEY root) {
     auto current = registered(root);
-    if (current.executable.empty() && current.extensions.empty()) return;
-    for (const auto& ext : current.extensions) remove_extension(root, ext);
+    if (current.executable.empty() && current.extensions.empty())
+        return;
+    for (const auto& ext : current.extensions)
+        remove_extension(root, ext);
     if (read(root, registeredApps, appName) == capabilities)
         erase_value(root, registeredApps, appName);
     erase_tree(root, appKey);
@@ -173,8 +194,8 @@ void notify_associations() noexcept {
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }
 bool open_default_apps(HWND owner) noexcept {
-    auto result = ShellExecuteW(owner, L"open", L"ms-settings:defaultapps?registeredAppUser=chaos.zip",
-                                nullptr, nullptr, SW_SHOWNORMAL);
+    auto result = ShellExecuteW(owner, L"open", L"ms-settings:defaultapps?registeredAppUser=chaos.zip", nullptr,
+                                nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(result) > 32;
 }
 }
