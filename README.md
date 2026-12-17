@@ -190,7 +190,7 @@ if that directory is read-only, settings apply for the session with a warning.
 View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
 keys, clearing individual bindings, explicitly reassigning a conflicting chord,
 restoring defaults, and applying changes immediately. Menu labels follow the
-active bindings. The 32 commands use stable identifiers in the `[hotkeys]` section of
+active bindings. The 33 commands use stable identifiers in the `[hotkeys]` section of
 `chaoszip.ini` beside the executable. Text-editing shortcuts and IME
 input retain priority; list-only commands are active in the archive list.
 Windows-reserved shortcuts and global/background registration are not supported.
@@ -257,7 +257,7 @@ These are exploit mitigations, not DRM or a guarantee against privileged memory
 access. The upstream DLL is not rebuilt, and no policy explicitly bans debugging, accessibility tools,
 child processes or unsigned official DLLs. CI prints PE load-config
 metadata and runtime mitigation status; unsupported runtime policies are not a
-startup gate. File association registration remains follow-up.
+startup gate. Optional Windows Shell integration is described below.
 
 ### Single instance / independent processes
 
@@ -335,3 +335,20 @@ data during hover can initiate extraction before the mouse is released. This
 implementation uses physical staged files rather than virtual streams and does
 not negotiate asynchronous Shell data extraction. Large selections need temporary
 disk space in addition to the destination. Shell decides destination conflicts.
+
+### Optional Windows Shell integration
+
+Open View → Windows Shell integration. Select extensions from the readable
+formats reported by the installed 7-Zip engine and click Register selected.
+This explicitly registers Open with chaos.zip and a classic Explorer context
+menu verb (Windows 11: Show more options), using the current executable's full
+path. Windows defaults opens the OS Default apps page; chaos.zip never assigns
+itself as the default or edits UserChoice. Remove registration removes only
+chaos.zip's ProgID, capabilities, named OpenWithProgids values and verb keys.
+Windows may ask for another default if chaos.zip was the chosen handler.
+Only one registration is maintained per user; moving the portable folder
+requires registering the new path or removing the old registration. The app
+itself remains portable and runs without registry changes unless requested.
+Registry entries represent OS shell registration, not application preferences;
+chaoszip.ini remains the sole configuration file. No elevation, background
+service, COM shell extension, or packaged runtime is installed.

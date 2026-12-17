@@ -43,13 +43,14 @@ enum {
     NextTab,
     PreviousTab,
     RevealArchive,
-    SingleInstance
+    SingleInstance,
+    ShellSettings
 };
 inline constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,
     Test,      Cancel,     Rename,       NewFolder,  Refresh,      Up,          ActivateEntry,   SelectAll,
     CopyPaths, Properties, OpenEntry,    OpenNested, PreviousPage, NextPage,    Appearance,      HotkeySettings,
-    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive,   SingleInstance};
+    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive,   SingleInstance, ShellSettings};
 inline constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }

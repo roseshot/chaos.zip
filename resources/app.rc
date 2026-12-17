@@ -104,3 +104,18 @@ BEGIN
     DEFPUSHBUTTON "OK", IDOK, 208, 124, 52, 14
     PUSHBUTTON "Cancel", IDCANCEL, 266, 124, 56, 14
 END
+
+IDD_SHELL DIALOGEX 0, 0, 326, 252
+STYLE DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows Shell integration"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Choose extensions to register for this Windows user.", -1, 10, 9, 306, 13
+    LTEXT "Registration adds Open with and the classic Explorer menu. Windows controls defaults.", -1, 10, 25, 306, 24
+    LISTBOX IDC_SHELL_EXTENSIONS, 10, 52, 306, 112, LBS_MULTIPLESEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    LTEXT "", IDC_SHELL_STATUS, 10, 170, 306, 36
+    PUSHBUTTON "Register selected", IDC_SHELL_APPLY, 10, 211, 90, 15
+    PUSHBUTTON "Remove registration", IDC_SHELL_REMOVE, 106, 211, 94, 15
+    PUSHBUTTON "Windows defaults...", IDC_SHELL_DEFAULTS, 206, 211, 110, 15
+    DEFPUSHBUTTON "Close", IDOK, 260, 232, 56, 14
+END

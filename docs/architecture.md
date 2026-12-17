@@ -47,3 +47,9 @@ Shell transfer separates the selection-only export plan (model/export), native
 OLE CF_HDROP packaging and copy-only drag source (platform/file_drag), and
 GUI-mediated extraction (ui/drag_out). The OLE object retains the staged data
 and never advertises asynchronous transfer or move semantics.
+
+Optional Shell association management lives in platform/associations and the
+UI shell_settings dialog. Registration reads upstream format extensions, writes
+only namespaced HKCU metadata and never edits system defaults. Isolated tests
+use a temporary registry root to verify update/removal and preservation of
+unrelated handlers. GUI capture opens the dialog without applying changes.

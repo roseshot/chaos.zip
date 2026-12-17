@@ -39,6 +39,7 @@ enum class Action : size_t {
     previous_tab,
     reveal_archive,
     single_instance,
+    shell_settings,
     count
 };
 enum Modifier : uint8_t { ctrl = 1, shift = 2, alt = 4 };

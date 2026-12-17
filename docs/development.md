@@ -86,3 +86,7 @@ Shell integration: copy-only drag-out of selected archive entries, lazy staged
 extraction, selection and safe path validation, progress/password/cancellation,
 and independent CF_HDROP format and model tests. File associations and virtual
 stream/async drag-out remain follow-up work.
+
+Optional per-user Windows Shell registration: selected upstream extensions,
+OpenWithProgids, static Explorer verb, RegisteredApplications/Capabilities,
+Windows Default apps URI, relocation and removal, and isolated registry tests.

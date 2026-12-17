@@ -4,6 +4,7 @@
 #include "ui/jobs.hpp"
 #include "ui/operations.hpp"
 #include "ui/dialogs.hpp"
+#include "ui/shell_settings.hpp"
 #include <windowsx.h>
 #include <algorithm>
 #include <format>
@@ -66,6 +67,10 @@ void command(State& s, int id) {
     }
     if (s.busy)
         return;
+    if (id == ShellSettings) {
+        show_shell_settings(s);
+        return;
+    }
     if (id == SingleInstance) {
         const bool enabled = s.settings.toggle_single_instance();
         CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
@@ -425,6 +430,7 @@ HMENU make_menu() {
     AppendMenuW(view, MF_STRING, Appearance, L"&Appearance...");
     AppendMenuW(view, MF_STRING, HotkeySettings, L"&Keyboard shortcuts...");
     AppendMenuW(view, MF_STRING, SingleInstance, L"Single instance (restart required)");
+    AppendMenuW(view, MF_STRING, ShellSettings, L"Windows Shell integration...");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"&File");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"&Edit");
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(view), L"&View");

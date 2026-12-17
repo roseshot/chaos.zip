@@ -25,7 +25,7 @@ void controls(State& s) {
     EnableWindow(s.window.next,
                  !s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size());
     if (s.window.menu) {
-        for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab, SingleInstance})
+        for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab, SingleInstance, ShellSettings})
             EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
         for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll,
                        CopyPaths, Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})

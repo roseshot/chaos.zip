@@ -52,6 +52,7 @@ try {
             if ($theme.Id -eq 1) {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
+                Show-Dialog $process $main 'Windows Shell integration...' 'Windows Shell integration' 'shell-integration.png'
                 Test-SizeUnits $list (Join-Path $work 'chaoszip.ini')
                 Test-Tabs $main $list
                 Test-SingleInstance $main $list (Join-Path $work 'chaos.zip.exe') $secondZip
