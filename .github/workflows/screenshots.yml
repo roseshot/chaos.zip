@@ -8,7 +8,9 @@ on:
       - 'resources/**'
       - 'CMakeLists.txt'
       - '.github/workflows/screenshots.yml'
-      - 'scripts/capture-gui.ps1'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'cmake/**'
 permissions:
   contents: write
 concurrency:
@@ -67,6 +69,15 @@ jobs:
       - name: Run native ARM64 regression tests
         shell: pwsh
         run: ctest --test-dir build -C Release --verbose
+      - name: Validate GUI script syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts -Recurse -Filter '*.ps1' | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | Format-List | Out-String | Write-Host; throw "Invalid PowerShell: $($_.Name)" }
+          }
       - name: Capture real application windows
         shell: pwsh
         run: |

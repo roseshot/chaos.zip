@@ -1,5 +1,5 @@
-#include "config.hpp"
-#include "instance.hpp"
+#include "settings/config.hpp"
+#include "platform/instance.hpp"
 #include <Windows.h>
 #include <objbase.h>
 #include <fstream>

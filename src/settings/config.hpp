@@ -1,7 +1,7 @@
 #pragma once
-#include "appearance.hpp"
-#include "hotkeys.hpp"
-#include "size_text.hpp"
+#include "settings/appearance.hpp"
+#include "settings/hotkeys.hpp"
+#include "model/size_text.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>

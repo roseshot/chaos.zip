@@ -1,4 +1,4 @@
-#include "appearance.hpp"
+#include "settings/appearance.hpp"
 #include <Windows.h>
 #include <algorithm>
 #include <climits>

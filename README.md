@@ -306,3 +306,7 @@ and folder icons. Icons are resolved lazily by extension from synthetic names an
 attributes, without extracting or opening archive contents. The native system
 image list is borrowed, never destroyed; custom drawing scales the icon to the
 current row height and DPI while retaining native text/image fallback.
+
+### Source layout
+
+See [Architecture](docs/architecture.md) for the source modules, target dependencies and regression test structure.

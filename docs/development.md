@@ -68,3 +68,5 @@ cross-process GUI smoke tests. Mode changes require closing all instances first.
 Native icon batch: embedded multi-resolution ICO and DPI-aware Shell file/folder
 icons, lazily cached by extension, using synthetic paths and system image-list
 ownership. GUI capture verifies the presence of executable and list icons.
+
+Structural refactor: independent app, UI, archive, model, platform and settings modules; explicit per-module CMake targets and separate regression suites. Repair and split GUI capture tooling. See [Architecture](architecture.md).

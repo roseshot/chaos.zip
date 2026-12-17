@@ -1,4 +1,4 @@
-#include "hotkeys.hpp"
+#include "settings/hotkeys.hpp"
 #include <Windows.h>
 #include <charconv>
 #include <format>

@@ -1,0 +1,132 @@
+#include "ui/window.hpp"
+#include "platform/security.hpp"
+#include "ui/commands.hpp"
+#include "dialogs.h"
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+#include <winternl.h>
+#include <shellapi.h>
+#include <utility>
+
+namespace chaoszip::ui {
+namespace {
+bool supported() {
+    using Fn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+    auto fn = reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+    RTL_OSVERSIONINFOW v{};
+    v.dwOSVersionInfoSize = sizeof(v);
+    return fn && fn(&v) == 0 && v.dwMajorVersion >= 10 && v.dwBuildNumber >= 26200;
+}
+}
+int run(HINSTANCE instance, int show) {
+    // Configure protection before loading the archive engine or opening user files.
+    (void)chaoszip::security::harden_process();
+    if (!supported()) {
+        MessageBoxW(nullptr, L"Windows 11 25H2 (build 26200) or newer is required.", L"chaos.zip", MB_ICONERROR);
+        return 1;
+    }
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+    } catch (...) {
+        return 1;
+    }
+    INITCOMMONCONTROLSEX cc{sizeof(cc),
+                            ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
+    InitCommonControlsEx(&cc);
+    State s;
+    try {
+        std::wstring path(32768, L'\0');
+        auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (length && length < path.size()) {
+            path.resize(length);
+            s.executable = fs::path(path);
+            s.configPath = s.executable.parent_path() / cfg::filename;
+            s.config = cfg::load(s.configPath);
+        } else
+            s.configLoadFailed = true;
+    } catch (...) {
+        s.configLoadFailed = true;
+    }
+    inst::Request request;
+    try {
+        if (s.executable.empty())
+            throw std::runtime_error("Cannot locate executable");
+        request = startup_request();
+        s.singleInstance = s.config.single_instance;
+        if (s.singleInstance) {
+            s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
+            if (!s.coordinator->acquire_or_forward(request, s.executable))
+                return 0;
+        }
+    } catch (const std::exception& e) {
+        MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        return 1;
+    }
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.hInstance = instance;
+    wc.lpfnWndProc = wnd;
+    wc.lpszClassName = L"chaoszip.Main";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP));
+    if (!wc.hIcon)
+        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIconSm =
+        reinterpret_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP), IMAGE_ICON,
+                                           GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    if (!RegisterClassExW(&wc))
+        return 1;
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"chaos.zip", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
+                              CW_USEDEFAULT, 900, 620, nullptr, nullptr, instance, &s);
+    if (!hwnd)
+        return 1;
+    try {
+        if (s.coordinator)
+            s.coordinator->publish(hwnd);
+    } catch (const std::exception& e) {
+        MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        DestroyWindow(hwnd);
+        return 1;
+    }
+    winrt::Windows::UI::ViewManagement::UISettings settings{nullptr};
+    winrt::event_token textToken{};
+    bool subscribed = false;
+    try {
+        settings = winrt::Windows::UI::ViewManagement::UISettings();
+        textToken = settings.TextScaleFactorChanged(
+            [hwnd](auto const&, auto const&) { PostMessageW(hwnd, textScaleChanged, 0, 0); });
+        subscribed = true;
+    } catch (...) {
+    }
+    ShowWindow(hwnd, show);
+    UpdateWindow(hwnd);
+    if (s.configLoadFailed)
+        MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
+                    L"chaos.zip configuration", MB_ICONWARNING);
+    if (!request.paths.empty()) {
+        s.openRequests.push_back(std::move(request));
+        if (!SetTimer(hwnd, 3, 150, nullptr)) {
+            MessageBoxW(hwnd, L"Cannot queue archive open request.", L"chaos.zip", MB_ICONERROR);
+            DestroyWindow(hwnd);
+            return 1;
+        }
+    }
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (dispatch_shortcut(s, msg))
+            continue;
+        if (!IsDialogMessageW(hwnd, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (subscribed)
+        try {
+            settings.TextScaleFactorChanged(textToken);
+        } catch (...) {
+        }
+    return static_cast<int>(msg.wParam);
+}
+}
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    return chaoszip::ui::run(instance, show);
+}
