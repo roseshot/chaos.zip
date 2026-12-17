@@ -38,7 +38,8 @@ void update_size_headers(State& s) {
     column.mask = LVCF_TEXT;
     column.pszText = const_cast<wchar_t*>(decimal ? i18n::text(i18n::Text::size_si) : i18n::text(i18n::Text::size_iec));
     ListView_SetColumn(s.window.list, 1, &column);
-    column.pszText = const_cast<wchar_t*>(decimal ? i18n::text(i18n::Text::packed_si) : i18n::text(i18n::Text::packed_iec));
+    column.pszText =
+        const_cast<wchar_t*>(decimal ? i18n::text(i18n::Text::packed_si) : i18n::text(i18n::Text::packed_iec));
     ListView_SetColumn(s.window.list, 3, &column);
 }
 void toggle_size_units(State& s) {

@@ -168,13 +168,14 @@ void update_progress(State& s) {
     auto free = s.task.progress().free_space.load();
     auto resources = system_resources();
     auto info = i18n::format(i18n::Text::transfer, display::size_text(read, s.settings.values().size_units),
-                            display::rate_text(s.telemetry.readRate, s.settings.values().size_units),
-                            display::size_text(written, s.settings.values().size_units),
-                            display::rate_text(s.telemetry.writeRate, s.settings.values().size_units));
+                             display::rate_text(s.telemetry.readRate, s.settings.values().size_units),
+                             display::size_text(written, s.settings.values().size_units),
+                             display::rate_text(s.telemetry.writeRate, s.settings.values().size_units));
     if (free != Progress::unknown_space)
         info += i18n::text(i18n::Text::free_prefix) + display::size_text(free, s.settings.values().size_units);
     if (resources.total_memory)
-        info += i18n::text(i18n::Text::ram_prefix) + display::size_text(resources.available_memory, s.settings.values().size_units);
+        info += i18n::text(i18n::Text::ram_prefix) +
+                display::size_text(resources.available_memory, s.settings.values().size_units);
     SetWindowTextW(s.window.metrics, info.c_str());
 }
 // All open requests are processed by the UI thread, not the WM_COPYDATA
@@ -225,10 +226,8 @@ void poll_job(State& state) {
             if (!s->result.pendingExternal.empty()) {
                 bool marked = mark_internet_zone(s->result.pendingExternal);
                 if (marked ||
-                    MessageBoxW(
-                        hwnd,
-                        i18n::text(i18n::Text::zone_warning),
-                        i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                    MessageBoxW(hwnd, i18n::text(i18n::Text::zone_warning), i18n::text(i18n::Text::open_entry),
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
                     SHELLEXECUTEINFOW launch{};
                     launch.cbSize = sizeof(launch);
                     launch.hwnd = hwnd;
@@ -261,7 +260,8 @@ void poll_job(State& state) {
             s->resetting = true;
             SetWindowTextW(s->window.search, s->workspace.active().query.c_str());
             s->resetting = false;
-            SetWindowTextW(s->window.status, s->task.progress().cancel ? i18n::text(i18n::Text::cancelled) : i18n::text(i18n::Text::operation_failed));
+            SetWindowTextW(s->window.status, s->task.progress().cancel ? i18n::text(i18n::Text::cancelled)
+                                                                       : i18n::text(i18n::Text::operation_failed));
             if (!s->task.progress().cancel) {
                 try {
                     std::rethrow_exception(error);

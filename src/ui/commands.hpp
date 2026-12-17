@@ -45,7 +45,10 @@ enum {
     RevealArchive,
     SingleInstance,
     ShellSettings,
-    LanguageSystem, LanguageEnglish, LanguageSimplified, LanguageTraditional
+    LanguageSystem,
+    LanguageEnglish,
+    LanguageSimplified,
+    LanguageTraditional
 };
 inline constexpr std::array<int, hk::count> shortcutCommands{
     Open,         Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,

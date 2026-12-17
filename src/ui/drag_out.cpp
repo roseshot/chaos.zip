@@ -135,7 +135,8 @@ void drag_out(State& s, int item) {
     }
     if (FAILED(hr))
         throw std::runtime_error("Windows could not complete the file drag");
-    SetWindowTextW(s.window.status,
-                   hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? i18n::text(i18n::Text::files_copied) : i18n::text(i18n::Text::drag_cancelled));
+    SetWindowTextW(s.window.status, hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY
+                                        ? i18n::text(i18n::Text::files_copied)
+                                        : i18n::text(i18n::Text::drag_cancelled));
 }
 }

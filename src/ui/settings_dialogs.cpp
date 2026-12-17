@@ -42,9 +42,11 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 for (const auto& font : names)
                     SendDlgItemMessageW(dlg, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(font.c_str()));
             }
-            for (auto label : {i18n::text(i18n::Text::system), i18n::text(i18n::Text::light), i18n::text(i18n::Text::dark)})
+            for (auto label :
+                 {i18n::text(i18n::Text::system), i18n::text(i18n::Text::light), i18n::text(i18n::Text::dark)})
                 SendDlgItemMessageW(dlg, IDC_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-            for (auto label : {i18n::text(i18n::Text::proportional), i18n::text(i18n::Text::tabular_numerals), i18n::text(i18n::Text::mono_latin)})
+            for (auto label : {i18n::text(i18n::Text::proportional), i18n::text(i18n::Text::tabular_numerals),
+                               i18n::text(i18n::Text::mono_latin)})
                 SendDlgItemMessageW(dlg, IDC_MONO_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
             set_appearance_fields(dlg, s->settings.values().appearance);
         } catch (...) {
@@ -85,9 +87,8 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 p.follow_text_scale = IsDlgButtonChecked(dlg, IDC_FOLLOW_TEXT) == BST_CHECKED;
                 p.ligatures = IsDlgButtonChecked(dlg, IDC_LIGATURES) == BST_CHECKED;
                 if (!apply_appearance(*s, p))
-                    MessageBoxW(
-                        dlg, i18n::text(i18n::Text::appearance_save_failed),
-                        i18n::text(i18n::Text::appearance), MB_ICONWARNING);
+                    MessageBoxW(dlg, i18n::text(i18n::Text::appearance_save_failed), i18n::text(i18n::Text::appearance),
+                                MB_ICONWARNING);
                 if (LOWORD(wp) == IDOK)
                     EndDialog(dlg, IDOK);
             } catch (const std::exception& e) {
@@ -121,15 +122,15 @@ void show_shortcut(HWND dlg, ShortcutDialog& data) {
     auto chord = data.draft[data.selected];
     SetDlgItemTextW(dlg, IDC_SHORTCUT_CAPTURE, hk::label(chord).c_str());
     SetDlgItemTextW(dlg, IDC_SHORTCUT_SCOPE,
-                    hk::commands()[data.selected].list_only
-                        ? i18n::text(i18n::Text::list_scope)
-                        : i18n::text(i18n::Text::window_scope));
+                    hk::commands()[data.selected].list_only ? i18n::text(i18n::Text::list_scope)
+                                                            : i18n::text(i18n::Text::window_scope));
     SetDlgItemTextW(dlg, IDC_SHORTCUT_RECORD, i18n::text(i18n::Text::record));
 }
 void populate_shortcuts(HWND dlg, ShortcutDialog& data) {
     SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_RESETCONTENT, 0, 0);
     for (const auto& command : hk::commands()) {
-        auto label = std::wstring(i18n::text(command.label)) + L"  —  " + hk::label(data.draft[action_index(command.action)]);
+        auto label =
+            std::wstring(i18n::text(command.label)) + L"  —  " + hk::label(data.draft[action_index(command.action)]);
         SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
     }
     SendDlgItemMessageW(dlg, IDC_SHORTCUT_ACTION, CB_SETCURSEL, data.selected, 0);
@@ -154,14 +155,13 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
                 return 0;
             hk::Chord chord{static_cast<uint16_t>(wp), held_modifiers()};
             if (!hk::valid(chord)) {
-                SetDlgItemTextW(dlg, IDC_SHORTCUT_SCOPE,
-                                i18n::text(i18n::Text::invalid_shortcut));
+                SetDlgItemTextW(dlg, IDC_SHORTCUT_SCOPE, i18n::text(i18n::Text::invalid_shortcut));
                 return 0;
             }
             data.recording = false;
             if (auto other = hk::lookup(data.draft, chord); other && action_index(*other) != data.selected) {
-                auto question = i18n::format(i18n::Text::shortcut_conflict_question,
-                                            hk::label(chord), i18n::text(hk::commands()[action_index(*other)].label));
+                auto question = i18n::format(i18n::Text::shortcut_conflict_question, hk::label(chord),
+                                             i18n::text(hk::commands()[action_index(*other)].label));
                 if (MessageBoxW(dlg, question.c_str(), i18n::text(i18n::Text::shortcut_conflict),
                                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
                     populate_shortcuts(dlg, data);
@@ -174,7 +174,8 @@ LRESULT CALLBACK shortcut_capture(HWND edit, UINT message, WPARAM wp, LPARAM lp,
             return 0;
         } catch (...) {
             data.recording = false;
-            MessageBoxW(dlg, i18n::text(i18n::Text::shortcut_record_failed), i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONERROR);
+            MessageBoxW(dlg, i18n::text(i18n::Text::shortcut_record_failed), i18n::text(i18n::Text::keyboard_shortcuts),
+                        MB_ICONERROR);
             return 0;
         }
     if (data.recording && (message == WM_CHAR || message == WM_SYSCHAR))
@@ -237,9 +238,8 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
                 update_shortcut_labels(s, s.window.menu);
                 DrawMenuBar(s.window.hwnd);
                 if (!saved) {
-                    MessageBoxW(
-                        dlg, i18n::text(i18n::Text::shortcuts_save_failed),
-                        i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONWARNING);
+                    MessageBoxW(dlg, i18n::text(i18n::Text::shortcuts_save_failed),
+                                i18n::text(i18n::Text::keyboard_shortcuts), MB_ICONWARNING);
                 }
                 if (id == IDOK)
                     EndDialog(dlg, IDOK);
@@ -253,12 +253,12 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
 }
 void show_appearance_dialog(State& s) {
     i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_APPEARANCE), s.window.hwnd, appearance_dialog,
-                    reinterpret_cast<LPARAM>(&s));
+                 reinterpret_cast<LPARAM>(&s));
 }
 void show_shortcut_dialog(State& s) {
     ShortcutDialog data{s, s.settings.values().hotkeys};
     i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.window.hwnd, shortcuts_dialog,
-                    reinterpret_cast<LPARAM>(&data));
+                 reinterpret_cast<LPARAM>(&data));
 }
 bool dispatch_shortcut(State& s, const MSG& message) {
     if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN)

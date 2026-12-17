@@ -82,7 +82,7 @@ INT_PTR CALLBACK name_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 std::optional<std::wstring> ask_name(HWND owner, std::wstring title, std::wstring value) {
     NameDialog state{std::move(title), std::move(value)};
     if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_ENTRY_NAME), owner, name_dialog,
-                        reinterpret_cast<LPARAM>(&state)) != IDOK)
+                     reinterpret_cast<LPARAM>(&state)) != IDOK)
         return std::nullopt;
     return std::move(state.value);
 }
@@ -115,7 +115,7 @@ INT_PTR CALLBACK password_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 std::optional<std::wstring> ask_password(HWND owner) {
     std::optional<std::wstring> value;
     if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PASSWORD), owner, password_dialog,
-                        reinterpret_cast<LPARAM>(&value)) != IDOK)
+                     reinterpret_cast<LPARAM>(&value)) != IDOK)
         return std::nullopt;
     return value;
 }
@@ -230,21 +230,24 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             SendDlgItemMessageW(dlg, IDC_FORMAT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendDlgItemMessageW(dlg, IDC_FORMAT, CB_SETCURSEL, preferred, 0);
-        SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(i18n::text(i18n::Text::engine_default)));
+        SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0,
+                            reinterpret_cast<LPARAM>(i18n::text(i18n::Text::engine_default)));
         for (unsigned i = 0; i <= 9; ++i) {
             auto label = std::to_wstring(i);
             SendDlgItemMessageW(dlg, IDC_LEVEL, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
-        for (auto label : {i18n::text(i18n::Text::engine_default), i18n::text(i18n::Text::non_solid), i18n::text(i18n::Text::solid)})
+        for (auto label :
+             {i18n::text(i18n::Text::engine_default), i18n::text(i18n::Text::non_solid), i18n::text(i18n::Text::solid)})
             SendDlgItemMessageW(dlg, IDC_SOLID, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendDlgItemMessageW(dlg, IDC_SOLID, CB_SETCURSEL, 0, 0);
         SendDlgItemMessageW(dlg, IDC_METHOD, EM_SETCUEBANNER, TRUE,
                             reinterpret_cast<LPARAM>(i18n::text(i18n::Text::method_hint)));
-        SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(i18n::text(i18n::Text::volume_hint)));
+        SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE,
+                            reinterpret_cast<LPARAM>(i18n::text(i18n::Text::volume_hint)));
         const auto resources = system_resources();
         auto hint = i18n::format(i18n::Text::system_resources,
-                                display::size_text(resources.available_memory, state->size_units),
-                                resources.logical_processors);
+                                 display::size_text(resources.available_memory, state->size_units),
+                                 resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
         format_controls(dlg, *state);
         return TRUE;
@@ -327,7 +330,7 @@ std::optional<CreateDialog> ask_create_options(HWND owner, display::UnitSystem s
     if (state.formats.empty())
         throw i18n::Error(i18n::Text::err_no_writer);
     if (i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_CREATE_OPTIONS), owner, create_dialog,
-                        reinterpret_cast<LPARAM>(&state)) != IDOK)
+                     reinterpret_cast<LPARAM>(&state)) != IDOK)
         return std::nullopt;
     return state;
 }

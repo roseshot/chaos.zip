@@ -95,7 +95,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             auto current = shell::registered();
             if (!current.executable.empty() && current.executable != dialog->state.executable &&
                 MessageBoxW(hwnd, i18n::text(i18n::Text::replace_registration),
-                            i18n::text(i18n::Text::shell_settings_title), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                            i18n::text(i18n::Text::shell_settings_title),
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return TRUE;
             try {
                 shell::register_types(dialog->state.executable, selected, HKEY_CURRENT_USER,
@@ -110,10 +111,9 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         case IDC_SHELL_REMOVE:
-            if (MessageBoxW(
-                    hwnd,
-                    i18n::text(i18n::Text::remove_registration_question),
-                    i18n::text(i18n::Text::shell_settings_title), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+            if (MessageBoxW(hwnd, i18n::text(i18n::Text::remove_registration_question),
+                            i18n::text(i18n::Text::shell_settings_title),
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
                 try {
                     shell::unregister_types();
                 } catch (...) {
@@ -161,6 +161,6 @@ void show_shell_settings(State& s) {
         dialog.engineAvailable = false;
     }
     i18n::dialog(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHELL), s.window.hwnd, dialog_proc,
-                    reinterpret_cast<LPARAM>(&dialog));
+                 reinterpret_cast<LPARAM>(&dialog));
 }
 }

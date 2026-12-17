@@ -16,7 +16,10 @@ std::vector<std::wstring> fields(std::wstring_view value) {
     std::vector<std::wstring> result;
     for (size_t pos = 0; pos < value.size(); ++pos) {
         if (value[pos] == L'{') {
-            if (pos + 1 < value.size() && value[pos + 1] == L'{') { ++pos; continue; }
+            if (pos + 1 < value.size() && value[pos + 1] == L'{') {
+                ++pos;
+                continue;
+            }
             auto end = value.find(L'}', pos + 1);
             require(end != value.npos);
             result.emplace_back(value.substr(pos + 1, end - pos - 1));
@@ -33,9 +36,12 @@ BOOL CALLBACK collect_languages(HMODULE, LPCWSTR, LPCWSTR, WORD lang, LONG_PTR v
     // Fixed-size result avoids throwing through the Win32 callback.
     auto& mask = *reinterpret_cast<unsigned*>(value);
     using i18n::Language;
-    if (lang == i18n::resource_language(Language::en_us)) mask |= 1;
-    if (lang == i18n::resource_language(Language::zh_hans)) mask |= 2;
-    if (lang == i18n::resource_language(Language::zh_hant)) mask |= 4;
+    if (lang == i18n::resource_language(Language::en_us))
+        mask |= 1;
+    if (lang == i18n::resource_language(Language::zh_hans))
+        mask |= 2;
+    if (lang == i18n::resource_language(Language::zh_hant))
+        mask |= 4;
     return TRUE;
 }
 void native_resources() {
@@ -46,7 +52,12 @@ void native_resources() {
     auto exe = std::filesystem::path(path).parent_path() / L"chaos.zip.exe";
     auto handle = LoadLibraryExW(exe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     require(handle != nullptr);
-    struct Release { HMODULE value; ~Release() { FreeLibrary(value); } } release{handle};
+    struct Release {
+        HMODULE value;
+        ~Release() {
+            FreeLibrary(value);
+        }
+    } release{handle};
     for (int id : {IDD_PASSWORD, IDD_CREATE_OPTIONS, IDD_ENTRY_NAME, IDD_APPEARANCE, IDD_SHORTCUTS, IDD_SHELL}) {
         unsigned mask{};
         require(EnumResourceLanguagesW(handle, RT_DIALOG, MAKEINTRESOURCEW(id), collect_languages,

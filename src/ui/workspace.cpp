@@ -16,8 +16,8 @@ void show_page(State& s) {
     EnableWindow(s.window.previous, !s.busy && s.workspace.active().pageStart > 0);
     EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
     auto text = i18n::format(i18n::Text::page_summary, count ? s.workspace.active().pageStart + 1 : 0,
-                            s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
-                            s.workspace.active().entries.size());
+                             s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
+                             s.workspace.active().entries.size());
     SetWindowTextW(s.window.status, text.c_str());
     InvalidateRect(s.window.list, nullptr, TRUE);
 }
@@ -41,21 +41,22 @@ void publish_view(State& s) {
 void rebuild(State& s, std::wstring directory, std::wstring query, int column, bool descending) {
     if (s.busy)
         return;
-    start(s, i18n::text(i18n::Text::building_view), [&s, directory = std::move(directory), query = std::move(query), column, descending] {
-        auto rows = browse(s.workspace.active().entries, BrowserOptions{.directory = directory,
-                                                                        .query = query,
-                                                                        .sort_column = column,
-                                                                        .descending = descending,
-                                                                        .progress = &s.task.progress()});
-        if (s.task.progress().cancel)
-            throw std::runtime_error("Cancelled");
-        s.result.pendingRows = std::move(rows);
-        s.result.viewDirectory = directory;
-        s.result.viewQuery = query;
-        s.result.viewSort = column;
-        s.result.viewDescending = descending;
-        s.result.pendingView = true;
-    });
+    start(s, i18n::text(i18n::Text::building_view),
+          [&s, directory = std::move(directory), query = std::move(query), column, descending] {
+              auto rows = browse(s.workspace.active().entries, BrowserOptions{.directory = directory,
+                                                                              .query = query,
+                                                                              .sort_column = column,
+                                                                              .descending = descending,
+                                                                              .progress = &s.task.progress()});
+              if (s.task.progress().cancel)
+                  throw std::runtime_error("Cancelled");
+              s.result.pendingRows = std::move(rows);
+              s.result.viewDirectory = directory;
+              s.result.viewQuery = query;
+              s.result.viewSort = column;
+              s.result.viewDescending = descending;
+              s.result.pendingView = true;
+          });
 }
 void navigate(State& s, std::wstring path) {
     rebuild(s, std::move(path), {}, s.workspace.active().sortColumn, s.workspace.active().descending);

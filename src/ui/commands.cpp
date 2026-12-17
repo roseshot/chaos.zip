@@ -67,10 +67,11 @@ void command(State& s, int id) {
     if (s.busy)
         return;
     if (id >= LanguageSystem && id <= LanguageTraditional) {
-        constexpr std::array choices{i18n::Preference::system, i18n::Preference::en_us,
-                                     i18n::Preference::zh_hans, i18n::Preference::zh_hant};
+        constexpr std::array choices{i18n::Preference::system, i18n::Preference::en_us, i18n::Preference::zh_hans,
+                                     i18n::Preference::zh_hant};
         const auto selected = choices[static_cast<size_t>(id - LanguageSystem)];
-        if (selected == s.settings.values().language) return;
+        if (selected == s.settings.values().language)
+            return;
         if (!s.settings.set_language(selected)) {
             MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::language_save_failed), L"chaos.zip", MB_ICONERROR);
             return;
@@ -86,9 +87,8 @@ void command(State& s, int id) {
     if (id == SingleInstance) {
         const bool enabled = s.settings.toggle_single_instance();
         CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
-        MessageBoxW(s.window.hwnd,
-                    i18n::text(i18n::Text::single_saved),
-                    i18n::text(i18n::Text::single_instance), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::single_saved), i18n::text(i18n::Text::single_instance),
+                    MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (id == NewTab) {
@@ -135,8 +135,7 @@ void command(State& s, int id) {
         if (copy.index >= s.workspace.active().entries.size() ||
             s.workspace.active().entries[copy.index].path != copy.entryPath)
             throw i18n::Error(i18n::Text::err_entry_missing);
-        auto question = i18n::format(i18n::Text::writeback_question,
-            copy.entryPath, copy.disk.wstring());
+        auto question = i18n::format(i18n::Text::writeback_question, copy.entryPath, copy.disk.wstring());
         if (MessageBoxW(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::writeback_title),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
@@ -197,14 +196,15 @@ void command(State& s, int id) {
         auto source = s.workspace.active().current;
         auto stamp = s.workspace.active().currentRevision;
         auto format = s.workspace.active().currentFormat;
-        start(s, i18n::text(i18n::Text::updating_archive), [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
-            check_revision(source, stamp);
-            auto renames = rename_entries(s.workspace.active().entries, row, name);
-            auto password = operation_password(s.window.hwnd);
-            chaoszip::edit(source, {}, s.task.progress(),
-                           EditOptions{.format = format, .rename = renames, .password = password});
-            load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
-        });
+        start(s, i18n::text(i18n::Text::updating_archive),
+              [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
+                  check_revision(source, stamp);
+                  auto renames = rename_entries(s.workspace.active().entries, row, name);
+                  auto password = operation_password(s.window.hwnd);
+                  chaoszip::edit(source, {}, s.task.progress(),
+                                 EditOptions{.format = format, .rename = renames, .password = password});
+                  load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
+              });
         return;
     }
     if (id == NewFolder && !s.workspace.active().current.empty()) {
@@ -260,20 +260,19 @@ void command(State& s, int id) {
     }
     if (id == Properties && !s.workspace.active().current.empty()) {
         auto rows = selected_rows(s);
-        auto text =
-            i18n::format(i18n::Text::archive_properties,
-                        s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
-                        display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
-                        s.workspace.active().entries.size());
+        auto text = i18n::format(
+            i18n::Text::archive_properties, s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
+            display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
+            s.workspace.active().entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += i18n::text(i18n::Text::entry_prefix) + row.path;
             if (row.index) {
                 const auto& entry = s.workspace.active().entries[*row.index];
                 text += i18n::format(i18n::Text::entry_properties,
-                                    display::size_detail(entry.size, s.settings.values().size_units),
-                                    display::size_detail(entry.packed, s.settings.values().size_units),
-                                    entry.encrypted ? i18n::text(i18n::Text::yes) : i18n::text(i18n::Text::no));
+                                     display::size_detail(entry.size, s.settings.values().size_units),
+                                     display::size_detail(entry.packed, s.settings.values().size_units),
+                                     entry.encrypted ? i18n::text(i18n::Text::yes) : i18n::text(i18n::Text::no));
                 if (entry.modified_time)
                     text += i18n::text(i18n::Text::modified_prefix) + display_time(*entry.modified_time);
             } else
@@ -307,7 +306,8 @@ void command(State& s, int id) {
     if (id == Create || (id == Add && !s.workspace.active().current.empty())) {
         int choice =
             MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_folders),
-                        id == Create ? i18n::text(i18n::Text::create_archive) : i18n::text(i18n::Text::add_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
+                        id == Create ? i18n::text(i18n::Text::create_archive) : i18n::text(i18n::Text::add_archive),
+                        MB_YESNOCANCEL | MB_ICONQUESTION);
         if (choice == IDCANCEL)
             return;
         auto files = select_files(s.window.hwnd, true, choice == IDYES);
@@ -325,21 +325,21 @@ void command(State& s, int id) {
             MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::select_remove), L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
-        auto question =
-            i18n::format(i18n::Text::remove_question, indices.size());
+        auto question = i18n::format(i18n::Text::remove_question, indices.size());
         if (MessageBoxW(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::remove_archive),
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
         auto source = s.workspace.active().current;
         auto stamp = s.workspace.active().currentRevision;
         auto format = s.workspace.active().currentFormat;
-        start(s, i18n::text(i18n::Text::updating_archive), [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
-            check_revision(source, stamp);
-            auto password = operation_password(s.window.hwnd);
-            chaoszip::edit(source, {}, s.task.progress(),
-                           EditOptions{.remove = indices, .format = format, .password = password});
-            load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
-        });
+        start(s, i18n::text(i18n::Text::updating_archive),
+              [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
+                  check_revision(source, stamp);
+                  auto password = operation_password(s.window.hwnd);
+                  chaoszip::edit(source, {}, s.task.progress(),
+                                 EditOptions{.remove = indices, .format = format, .password = password});
+                  load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
+              });
     }
     if ((id == Extract || id == ExtractSelected || id == ExtractAll) && !s.workspace.active().current.empty()) {
         auto indices = id == ExtractAll ? std::vector<uint32_t>{} : selection(s);
@@ -348,9 +348,8 @@ void command(State& s, int id) {
             return;
         }
         if (id == Extract && !indices.empty()) {
-            int scope =
-                MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::extract_question),
-                            i18n::text(i18n::Text::extract_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
+            int scope = MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::extract_question),
+                                    i18n::text(i18n::Text::extract_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
             if (scope == IDCANCEL)
                 return;
             if (scope == IDNO)
@@ -363,8 +362,9 @@ void command(State& s, int id) {
         auto stamp = s.workspace.active().currentRevision;
         auto dest = dirs.front();
         auto format = s.workspace.active().currentFormat;
-        const TASKDIALOG_BUTTON options[] = {
-            {201, i18n::text(i18n::Text::replace_files)}, {202, i18n::text(i18n::Text::skip_files)}, {203, i18n::text(i18n::Text::rename_extracted)}};
+        const TASKDIALOG_BUTTON options[] = {{201, i18n::text(i18n::Text::replace_files)},
+                                             {202, i18n::text(i18n::Text::skip_files)},
+                                             {203, i18n::text(i18n::Text::rename_extracted)}};
         TASKDIALOGCONFIG config{};
         config.cbSize = sizeof(config);
         config.hwndParent = s.window.hwnd;

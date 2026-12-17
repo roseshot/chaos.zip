@@ -26,8 +26,7 @@ void initialize(Preference);
 [[nodiscard]] const wchar_t* text(Text) noexcept;
 [[nodiscard]] const wchar_t* locale_name(Language) noexcept;
 [[nodiscard]] LANGID resource_language(Language) noexcept;
-template<class... Args>
-[[nodiscard]] std::wstring format(Text id, Args&&... args) {
+template <class... Args> [[nodiscard]] std::wstring format(Text id, Args&&... args) {
     return std::vformat(std::wstring_view(text(id)), std::make_wformat_args(args...));
 }
 // Native dialog templates are selected explicitly, independently of OS fallback.
@@ -37,9 +36,12 @@ INT_PTR dialog(HINSTANCE, LPCWSTR, HWND, DLGPROC, LPARAM);
 // engine/OS exceptions remain language-neutral diagnostics.
 class Error : public std::runtime_error {
     Text id_;
+
 public:
     explicit Error(Text);
-    [[nodiscard]] Text id() const noexcept { return id_; }
+    [[nodiscard]] Text id() const noexcept {
+        return id_;
+    }
 };
 [[nodiscard]] std::wstring error_text(const std::exception&);
 }

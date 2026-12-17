@@ -184,8 +184,8 @@ void paint(State& s) {
                                                              : s.workspace.active().current.wstring();
             if (!s.workspace.active().parents.empty())
                 line = i18n::format(i18n::Text::nested_summary,
-                                   s.workspace.active().parents.front().path.filename().wstring(),
-                                   s.workspace.active().current.filename().wstring());
+                                    s.workspace.active().parents.front().path.filename().wstring(),
+                                    s.workspace.active().current.filename().wstring());
             if (auto layout = make_text(s.render, s.settings.values().appearance, line, s.render.subtitle.Get(),
                                         width - 2 * s.render.dip(20), s.render.dip(28), true))
                 t->DrawTextLayout(D2D1::Point2F(s.render.dip(20), s.render.dip(50)), layout.Get(), brush.Get(),

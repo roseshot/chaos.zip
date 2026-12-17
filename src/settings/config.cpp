@@ -99,7 +99,8 @@ Settings parse(std::string_view text) {
             break;
         text.remove_prefix(end + 1);
     }
-    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText), singleInstance, sizeUnits, language};
+    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText), singleInstance, sizeUnits,
+            language};
 }
 Settings load(const fs::path& path) {
     if (!fs::exists(path))

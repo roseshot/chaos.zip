@@ -47,11 +47,8 @@ bool mark_internet_zone(const fs::path& path) {
 void open_entry(State& s, const BrowserRow& row, bool nested) {
     if (s.busy || row.directory || !row.index || *row.index >= s.workspace.active().entries.size())
         return;
-    if (!nested &&
-        MessageBoxW(
-            s.window.hwnd,
-            i18n::text(i18n::Text::external_open_question),
-            i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+    if (!nested && MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::external_open_question),
+                               i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
     auto relative = safe_relative(s.workspace.active().entries[*row.index].path);
     auto source = s.workspace.active().current;
@@ -139,9 +136,8 @@ void create_from(State& s, std::vector<fs::path> files) {
 void add_from(State& s, std::vector<fs::path> files) {
     if (s.busy || s.workspace.active().current.empty() || files.empty() || !s.workspace.active().parents.empty())
         return;
-    int replace =
-        MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::add_conflict),
-                    i18n::text(i18n::Text::add_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
+    int replace = MessageBoxW(s.window.hwnd, i18n::text(i18n::Text::add_conflict), i18n::text(i18n::Text::add_archive),
+                              MB_YESNOCANCEL | MB_ICONQUESTION);
     if (replace == IDCANCEL)
         return;
     auto source = s.workspace.active().current;
@@ -165,7 +161,8 @@ void dropped(State& s, std::vector<fs::path> paths) {
         return;
     const bool singleFile = paths.size() == 1 && fs::is_regular_file(paths.front());
     if (singleFile && s.workspace.active().current.empty()) {
-        const TASKDIALOG_BUTTON buttons[] = {{401, i18n::text(i18n::Text::open_as_archive)}, {402, i18n::text(i18n::Text::create_new_archive)}};
+        const TASKDIALOG_BUTTON buttons[] = {{401, i18n::text(i18n::Text::open_as_archive)},
+                                             {402, i18n::text(i18n::Text::create_new_archive)}};
         TASKDIALOGCONFIG cfg{};
         cfg.cbSize = sizeof(cfg);
         cfg.hwndParent = s.window.hwnd;

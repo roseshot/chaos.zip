@@ -203,10 +203,10 @@ void register_types(const std::filesystem::path& executable, std::span<const std
             remove_extension(root, ext);
     if (quick_compress) {
         for (auto type : {L"*", L"Directory"}) {
-            write_verb(root, compress_verb(type, L"chaoszip.Compress7z"), i18n::text(i18n::Text::shell_compress_7z), icon,
-                       action_command(QuickAction::compress_7z));
-            write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), i18n::text(i18n::Text::shell_compress_zip), icon,
-                       action_command(QuickAction::compress_zip));
+            write_verb(root, compress_verb(type, L"chaoszip.Compress7z"), i18n::text(i18n::Text::shell_compress_7z),
+                       icon, action_command(QuickAction::compress_7z));
+            write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), i18n::text(i18n::Text::shell_compress_zip),
+                       icon, action_command(QuickAction::compress_zip));
         }
     } else
         remove_compression(root);

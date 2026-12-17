@@ -114,8 +114,8 @@ int run(HINSTANCE instance, int show) {
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
     if (s.settings.load_failed())
-        MessageBoxW(hwnd, i18n::text(i18n::Text::config_load_failed),
-                    i18n::text(i18n::Text::config_title), MB_ICONWARNING);
+        MessageBoxW(hwnd, i18n::text(i18n::Text::config_load_failed), i18n::text(i18n::Text::config_title),
+                    MB_ICONWARNING);
     if (quick) {
         try {
             start_quick_action(s, std::move(*quick));

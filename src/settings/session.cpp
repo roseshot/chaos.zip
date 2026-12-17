@@ -43,7 +43,8 @@ bool Session::toggle_size_units() {
 bool Session::set_language(i18n::Preference value) {
     const auto old = values_.language;
     values_.language = value;
-    if (persist(Section::language)) return true;
+    if (persist(Section::language))
+        return true;
     values_.language = old;
     return false;
 }
