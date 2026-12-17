@@ -66,6 +66,42 @@ int main(int argc,char** argv){
                 require(matching);
             }
             create(arc,std::array{input},p);
+            // Detection is driven by content, not the extension.
+            auto disguised=root/L"renamed.zip",extensionless=root/L"extensionless";
+            fs::copy_file(arc,disguised);fs::copy_file(arc,extensionless);
+            require(inspect(disguised,p).format==L"7z");
+            require(inspect(extensionless,p).format==L"7z");
+            auto decoded=inspect(disguised,p);
+            test(disguised,p,ReadOptions{.format=decoded.format});
+            extract(disguised,root/L"disguised-out",p,Conflict::fail,ReadOptions{.format=decoded.format});
+            require(fs::exists(root/L"disguised-out"/L"hello.txt"));
+            auto zipPlain=root/L"plain.zip";
+            create(zipPlain,std::array{input},p,Conflict::fail,CreateOptions{.format=L"zip"});
+            auto misleading=root/L"zip-as-7z.7z";
+            fs::copy_file(zipPlain,misleading);
+            require(inspect(misleading,p).format==L"zip");
+            auto zipNoExt=root/L"zip-without-extension";
+            fs::copy_file(zipPlain,zipNoExt);
+            require(inspect(zipNoExt,p).format==L"zip");
+            auto tar=root/L"offset.tar";
+            create(tar,std::array{input},p,Conflict::fail,CreateOptions{.format=L"tar"});
+            auto tarRenamed=root/L"tar-as-zip.zip";fs::copy_file(tar,tarRenamed);
+            require(inspect(tarRenamed,p).format==L"tar");
+            auto text=root/L"not-an-archive.7z";
+            {std::ofstream plain(text,std::ios::binary);plain<<"ordinary text, not a 7z archive";}
+            bool rejected=false;
+            try{(void)inspect(text,p,ReadOptions{.format=L"7z"});}catch(...){rejected=true;}
+            require(rejected);
+            // An embedded archive beyond the formerly hard-coded 1 MiB search limit.
+            auto embedded=root/L"embedded.bin";
+            {
+                std::ofstream host(embedded,std::ios::binary);
+                const std::string prefix(2*1024*1024,'Q');
+                host.write(prefix.data(),static_cast<std::streamsize>(prefix.size()));
+                std::ifstream content(arc,std::ios::binary);host<<content.rdbuf();
+            }
+            require(inspect(embedded,p).format==L"7z");
+            test(embedded,p,ReadOptions{.format=L"7z"});
             auto entries=list(arc,p);require(entries.size()==1 && entries[0].path==L"hello.txt" && entries[0].size==11);
             test(arc,p);extract(arc,out,p);std::ifstream f(out/L"hello.txt",std::ios::binary);
             std::string result((std::istreambuf_iterator<char>(f)),{});require(result=="hello chaos");

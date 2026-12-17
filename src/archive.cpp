@@ -87,14 +87,16 @@ HRESULT seek(HANDLE h, Int64 offset, UInt32 origin, UInt64* pos) noexcept {
 }
 class In final:public Ref<In,IInStream,&IID_IInStream> {
     Handle file_;
+    Progress* progress_;
 public:
-    explicit In(const fs::path& p):file_(CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr)){
+    explicit In(const fs::path& p,Progress* progress=nullptr):file_(CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr)),progress_(progress){
         if(file_.h==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open input");
         BY_HANDLE_FILE_INFORMATION i{};
         if(!GetFileInformationByHandle(file_.h,&i) || (i.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
             throw std::runtime_error("Input is not a regular file");
     }
     HRESULT STDMETHODCALLTYPE Read(void* data,UInt32 size,UInt32* done) noexcept override {
+        if(progress_ && progress_->cancel){if(done)*done=0;return E_ABORT;}
         DWORD n=0; BOOL ok=ReadFile(file_.h,data,size,&n,nullptr); if(done)*done=n; return ok?S_OK:last_error();
     }
     HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {return seek(file_.h,offset,origin,pos);}
@@ -227,7 +229,7 @@ public:
                 return error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND?S_FALSE:HRESULT_FROM_WIN32(error);
             }
             if(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE))return E_ACCESSDENIED;
-            *stream=new In(volume);opened_volume=true;return S_OK;
+            *stream=new In(volume,&p_);opened_volume=true;return S_OK;
         }catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override{return password_.get(out);}
@@ -240,6 +242,8 @@ struct Handler {
     GUID id{};
     FormatInfo info;
     UInt32 flags{};
+    UInt32 signature_offset{};
+    std::vector<std::vector<unsigned char>> signatures;
     std::vector<std::wstring> additional_extensions;
 };
 bool same_name(std::wstring_view a,std::wstring_view b){
@@ -258,6 +262,28 @@ std::vector<std::wstring> words(std::wstring value){
     for(std::wstring word;stream>>word;)result.push_back(std::move(word));
     return result;
 }
+std::vector<unsigned char> handler_bytes(Library& lib,UInt32 index,PROPID prop){
+    Variant value;
+    if(lib.property(index,prop,&value.v)!=S_OK || value.v.vt!=VT_BSTR || !value.v.bstrVal)return {};
+    // Signature metadata is a binary BSTR, not UTF-16 text.
+    const auto* first=reinterpret_cast<const unsigned char*>(value.v.bstrVal);
+    return {first,first+SysStringByteLen(value.v.bstrVal)};
+}
+std::vector<std::vector<unsigned char>> handler_signatures(Library& lib,UInt32 index){
+    auto single=handler_bytes(lib,index,NArchive::NHandlerPropID::kSignature);
+    if(!single.empty())return {std::move(single)};
+    auto multiple=handler_bytes(lib,index,NArchive::NHandlerPropID::kMultiSignature);
+    std::vector<std::vector<unsigned char>> result;
+    // Same length-prefixed representation used by upstream ParseSignatures.
+    size_t pos=0;
+    while(pos<multiple.size()){
+        size_t length=multiple[pos++];
+        if(length>multiple.size()-pos)return {};
+        if(length)result.emplace_back(multiple.begin()+pos,multiple.begin()+pos+length);
+        pos+=length;
+    }
+    return result;
+}
 std::vector<Handler> handlers(Library& lib,bool probe){
     UInt32 count{};check(lib.count(&count),"Enumerate formats");
     std::vector<Handler> result;result.reserve(count);
@@ -274,6 +300,10 @@ std::vector<Handler> handlers(Library& lib,bool probe){
         handler.additional_extensions=words(handler_string(lib,i,NArchive::NHandlerPropID::kAddExtension));
         Variant flags;
         if(lib.property(i,NArchive::NHandlerPropID::kFlags,&flags.v)==S_OK && flags.v.vt==VT_UI4)handler.flags=flags.v.ulVal;
+        Variant offset;
+        if(lib.property(i,NArchive::NHandlerPropID::kSignatureOffset,&offset.v)==S_OK && offset.v.vt==VT_UI4)
+            handler.signature_offset=offset.v.ulVal;
+        handler.signatures=handler_signatures(lib,i);
         Variant update;
         handler.info.writable=lib.property(i,NArchive::NHandlerPropID::kUpdate,&update.v)==S_OK &&
             update.v.vt==VT_BOOL && update.v.boolVal!=VARIANT_FALSE;
@@ -302,6 +332,27 @@ bool matches_extension(const Handler& handler,const fs::path& path){
     auto extension=path.extension().wstring();
     if(extension.starts_with(L'.'))extension.erase(0,1);
     return std::ranges::any_of(handler.info.extensions,[&](const auto& candidate){return same_name(candidate,extension);});
+}
+size_t signature_match(IInStream& stream,const Handler& handler,UInt64 fileSize){
+    if(handler.signatures.empty() || handler.signature_offset>=fileSize)return 0;
+    size_t length=0;
+    for(const auto& signature:handler.signatures)length=std::max(length,signature.size());
+    length=static_cast<size_t>(std::min<UInt64>(length,fileSize-handler.signature_offset));
+    if(!length)return 0;
+    std::vector<unsigned char> bytes(length);
+    check(stream.Seek(handler.signature_offset,FILE_BEGIN,nullptr),"Seek to format signature");
+    size_t read=0;
+    while(read<bytes.size()){
+        UInt32 count{};
+        check(stream.Read(bytes.data()+read,static_cast<UInt32>(bytes.size()-read),&count),"Read format signature");
+        if(!count)break;
+        read+=count;
+    }
+    size_t matched=0;
+    for(const auto& signature:handler.signatures)
+        if(signature.size()<=read && std::ranges::equal(signature,std::span(bytes).first(signature.size())))
+            matched=std::max(matched,signature.size());
+    return matched;
 }
 std::wstring fallback_name(const Handler& handler,const fs::path& path){
     const auto name=path.filename().wstring();
@@ -332,23 +383,82 @@ struct Session {
     std::wstring default_name=L"content";
     std::wstring format_name;
     Session(const fs::path& path,Progress& progress,PasswordContext& password,std::wstring_view requested={}){
-        stream.Attach(new In(path));
+        stream.Attach(new In(path,&progress));
         auto available=handlers(lib,false);
-        std::ranges::stable_sort(available,[&](const Handler& a,const Handler& b){return matches_extension(a,path)>matches_extension(b,path);});
-        volume_callback=new OpenCallback(progress,password,path);open_callback.Attach(volume_callback);
+        struct Candidate {
+            const Handler* handler;
+            size_t signature{};
+            bool extension{};
+            bool front_tried=false;
+            bool scan_tried=false;
+        };
+        std::vector<Candidate> candidates;
+        const UInt64 fileSize=fs::file_size(path);
         for(const auto& handler:available){
-            if(progress.cancel)break;
-            const bool matching=matches_extension(handler,path);
+            if(progress.cancel)throw std::runtime_error("Cancelled");
             if(!requested.empty() && !same_name(handler.info.name,requested))continue;
-            if(requested.empty() && (handler.flags&NArcInfoFlags::kByExtOnlyOpen) && !matching)continue;
+            const bool extension=matches_extension(handler,path);
+            // Upstream explicitly marks a few formats as extension-only for automatic open.
+            if(requested.empty() && (handler.flags&NArcInfoFlags::kByExtOnlyOpen) && !extension)continue;
+            candidates.push_back({&handler,requested.empty()?signature_match(*stream.Get(),handler,fileSize):0,extension});
+        }
+        // Longer signatures are stronger evidence; extension is only a tie-breaker.
+        std::ranges::stable_sort(candidates,[](const Candidate& a,const Candidate& b){
+            if(a.signature!=b.signature)return a.signature>b.signature;
+            return a.extension>b.extension;
+        });
+        const UInt64 startOnly=0;
+        auto attempt=[&](Candidate& item,bool scan){
+            if(progress.cancel)throw std::runtime_error("Cancelled");
+            if(scan?item.scan_tried:item.front_tried)return false;
+            if(scan)item.scan_tried=true;else item.front_tried=true;
+            const auto& handler=*item.handler;
             ComPtr<IInArchive> candidate;
-            if(lib.create(&handler.id,&IID_IInArchive,reinterpret_cast<void**>(candidate.GetAddressOf()))!=S_OK || !candidate)continue;
+            if(lib.create(&handler.id,&IID_IInArchive,reinterpret_cast<void**>(candidate.GetAddressOf()))!=S_OK || !candidate)return false;
+            // Each attempt owns its callback and volume state; only the successful
+            // one survives the open and remains valid through extraction.
+            ComPtr<IArchiveOpenCallback> callback;
+            auto* volumes=new OpenCallback(progress,password,path);callback.Attach(volumes);
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
-            if(candidate->Open(stream.Get(),nullptr,open_callback.Get())==S_OK){
-                format=handler.id;format_name=handler.info.name;default_name=fallback_name(handler,path);arc=std::move(candidate);return;
+            const auto hr=candidate->Open(stream.Get(),scan?nullptr:&startOnly,callback.Get());
+            if(hr==S_OK){
+                format=handler.id;format_name=handler.info.name;default_name=fallback_name(handler,path);
+                volume_callback=volumes;open_callback=std::move(callback);arc=std::move(candidate);return true;
             }
             candidate->Close();
+            if(progress.cancel)throw std::runtime_error("Cancelled");
             if(password.requested)throw std::runtime_error(password.value?"Cannot open encrypted archive; check password or archive integrity":"Password required or cancelled");
+            return false;
+        };
+        if(!requested.empty()){
+            // Explicit format selection bypasses automatic ranking and permits
+            // the handler's own embedded-archive search.
+            for(auto& item:candidates)if(attempt(item,true))return;
+        }else{
+            // First validate signatures at their engine-declared offsets.
+            // Executable stubs marked kPreArc are deferred for SFX recognition.
+            for(auto& item:candidates)
+                if(item.signature && !(item.handler->flags&NArcInfoFlags::kPreArc) && attempt(item,false))return;
+            // Some formats can validate at the end of the file, e.g. disk images.
+            for(auto& item:candidates)
+                if((item.handler->flags&NArcInfoFlags::kBackwardOpen) && attempt(item,false))return;
+            // Recognize ordinary signature-less formats with an extension hint
+            // by structural validation, not by the filename alone.
+            for(auto& item:candidates)
+                if(item.extension && item.handler->signatures.empty() &&
+                   !(item.handler->flags&NArcInfoFlags::kPreArc) && attempt(item,false))return;
+            // Delegate embedded-archive discovery to handlers that advertise it.
+            // nullptr means no application-defined search limit.
+            for(auto& item:candidates)
+                if((item.handler->flags&NArcInfoFlags::kFindSignature) &&
+                   !(item.handler->flags&NArcInfoFlags::kPureStartOpen) && attempt(item,true))return;
+            // Do not discard handlers just because a signature is absent or
+            // mismatched; some variants need their own structural checks.
+            for(auto& item:candidates)if(attempt(item,false))return;
+            // Preserve upstream search support for other formats, without
+            // re-running handlers that are explicitly start-only.
+            for(auto& item:candidates)
+                if(!(item.handler->flags&NArcInfoFlags::kPureStartOpen) && attempt(item,true))return;
         }
         throw std::runtime_error(progress.cancel?"Cancelled":"Unsupported or damaged archive");
     }

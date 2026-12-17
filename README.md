@@ -50,8 +50,13 @@ Readable and writable format information is enumerated at runtime via GetNumberO
 GetHandlerProperty2 and interface probing. Creation offers all engine-advertised writers,
 with handler defaults or a compression level when accepted. The engine enforces each
 format's input rules (for example single-stream formats require one regular file).
-Opening prioritizes matching extensions, then probes other handlers while honoring
-upstream extension-only flags. The open dialog also offers each readable format;
+Automatic opening prioritizes binary signatures (including multi-signatures and
+nonzero signature offsets) exported by the loaded engine, followed by official
+handler validation. Extensions break ties or assist signature-less formats;
+upstream extension-only flags are honored. Search-capable handlers can discover
+embedded archives without an application-defined scan limit. Pre-archive executable
+handlers are deferred until embedded-archive discovery. This is a lightweight
+integration of upstream metadata and handlers, not a full port of 7-Zip's CArc scanner. The open dialog also offers each readable format;
 subsequent operations retain the detected or explicitly chosen handler.
 Raw single-stream names fall back to the archive name. The volume callback supports
 engine-requested sibling volume files; it refuses traversal and reparse targets.
