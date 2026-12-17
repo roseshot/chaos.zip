@@ -4,7 +4,6 @@
 #include <utility>
 
 namespace chaoszip::model {
-void check_revision(const ArchiveRevision&);
 struct ParentArchive {
     fs::path path;
     std::wstring format, directory, query;

@@ -21,7 +21,6 @@ using model::ArchiveView;
 using model::ExternalCopy;
 using model::ParentArchive;
 using model::TemporaryDirectory;
-using model::check_revision;
 struct State {
     WindowControls window;
     model::Workspace workspace;

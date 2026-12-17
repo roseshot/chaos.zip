@@ -66,25 +66,36 @@ std::vector<Input> collect_inputs(const fs::path& dest, std::span<const fs::path
     }
     return files;
 }
-void verify_editable(Session& s, const fs::path& path) {
+void verify_editable(Session& s, const ArchiveRevision& original) {
     if (s.format != sevenZipId && s.format != zipId)
         throw std::runtime_error("Editing this archive format is not implemented");
-    if (s.has_external_volumes())
-        throw std::runtime_error("Multi-volume archive updates are not implemented");
-    // Rewriting an embedded archive or an archive with appended data would discard its host.
+    if (s.has_external_volumes() && !s.split_archive)
+        throw std::runtime_error("Editing format-specific volumes is not implemented");
+    // Inspect the logical stream, not merely the first physical volume.
     std::array<unsigned char, 6> magic{};
-    std::ifstream in(path, std::ios::binary);
-    in.read(reinterpret_cast<char*>(magic.data()), static_cast<std::streamsize>(magic.size()));
+    UInt64 saved{};
+    check(s.stream->Seek(0, FILE_CURRENT, &saved), "Save archive position");
+    check(s.stream->Seek(0, FILE_BEGIN, nullptr), "Seek archive signature");
+    UInt32 offset = 0;
+    while (offset < magic.size()) {
+        UInt32 got{};
+        check(s.stream->Read(magic.data() + offset, static_cast<UInt32>(magic.size() - offset), &got),
+              "Read archive signature");
+        if (!got)
+            break;
+        offset += got;
+    }
+    check(s.stream->Seek(static_cast<Int64>(saved), FILE_BEGIN, nullptr), "Restore archive position");
     constexpr std::array<unsigned char, 6> sig7{0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c};
     const bool plain = s.format == sevenZipId
-                           ? magic == sig7
-                           : magic[0] == 0x50 && magic[1] == 0x4b &&
+                           ? offset == magic.size() && magic == sig7
+                           : offset >= 4 && magic[0] == 0x50 && magic[1] == 0x4b &&
                                  ((magic[2] == 3 && magic[3] == 4) || (magic[2] == 5 && magic[3] == 6));
     if (!plain)
-        throw std::runtime_error("Editing embedded or split archives is not implemented");
+        throw std::runtime_error("Editing embedded archives is not implemented");
     Variant size;
     check(s.arc->GetArchiveProperty(kpidPhySize, &size.v), "Read physical archive size");
-    const auto actual = fs::file_size(path);
+    const auto actual = original.size();
     if ((size.v.vt != VT_UI8 && size.v.vt != VT_UI4) || (size.v.vt == VT_UI8 && size.v.uhVal.QuadPart != actual) ||
         (size.v.vt == VT_UI4 && size.v.ulVal != actual))
         throw std::runtime_error("Editing archives with external or trailing data is not implemented");
@@ -248,7 +259,8 @@ void check_volume_destination(const fs::path& base) {
             throw std::runtime_error("A numbered volume set already exists; choose an unused archive name");
     }
 }
-fs::path publish_volumes(StagedFile& archive, const fs::path& base, uint64_t limit, Progress& progress) {
+using StagedParts = std::vector<std::unique_ptr<StagedFile>>;
+StagedParts stage_volumes(StagedFile& archive, const fs::path& base, uint64_t limit, Progress& progress) {
     archive.stream.Reset();
     const auto size = fs::file_size(archive.temporary);
     if (!size)
@@ -258,7 +270,7 @@ fs::path publish_volumes(StagedFile& archive, const fs::path& base, uint64_t lim
     progress.begin(Phase::publishing, ProgressUnit::bytes, size);
     ComPtr<IInStream> input;
     input.Attach(open_input(archive.temporary, &progress, AccessPattern::sequential));
-    std::vector<std::unique_ptr<StagedFile>> parts;
+    StagedParts parts;
     std::vector<unsigned char> buffer(1u << 20);
     uint64_t remaining = size, number = 1;
     while (remaining) {
@@ -287,7 +299,10 @@ fs::path publish_volumes(StagedFile& archive, const fs::path& base, uint64_t lim
         part->stream.Reset();
         parts.push_back(std::move(part));
     }
-    input.Reset();
+    return parts;
+}
+fs::path publish_volumes(StagedFile& archive, const fs::path& base, uint64_t limit, Progress& progress) {
+    auto parts = stage_volumes(archive, base, limit, progress);
     // Keep the first part unpublished until all later parts are in place.
     // Windows cannot atomically publish an entire volume set.
     check_volume_destination(base);
@@ -311,6 +326,89 @@ fs::path publish_volumes(StagedFile& archive, const fs::path& base, uint64_t lim
         throw;
     }
     return parts.front()->destination;
+}
+// Only the numbered transport actually opened by upstream Split can be rewritten.
+// Preserve the first volume's size as the output split size.
+uint64_t numbered_limit(const fs::path& first, const ArchiveRevision& original) {
+    auto base = first;
+    base.replace_extension();
+    std::map<std::wstring, const ArchivePart*, NameLess> byName;
+    for (const auto& part : original.parts)
+        byName.emplace(part.path.wstring(), &part);
+    for (size_t i = 0; i < original.parts.size(); ++i)
+        if (!byName.contains(volume_path(base, i + 1).wstring()))
+            throw std::runtime_error("Archive does not use a consecutive numbered volume set");
+    return byName.at(first.wstring())->size;
+}
+void replace_volumes(StagedFile& archive, const fs::path& first, uint64_t limit,
+                     const ArchiveRevision& original, Progress& progress) {
+    auto base = first;
+    base.replace_extension();
+    auto parts = stage_volumes(archive, base, limit, progress);
+    // Check only paths that could collide or become part of the new/old
+    // contiguous set. Unrelated numbered files beyond a gap are left alone.
+    auto check_unowned = [&](const fs::path& path) {
+        if (std::ranges::none_of(original.parts, [&](const ArchivePart& part) {
+                return same_name(part.path.wstring(), path.wstring());
+            }) && attributes(path) != INVALID_FILE_ATTRIBUTES)
+            throw std::runtime_error("A numbered volume outside this archive conflicts with the update");
+    };
+    for (const auto& part : parts)
+        check_unowned(part->destination);
+    check_unowned(volume_path(base, original.parts.size() + 1));
+    check_unowned(volume_path(base, parts.size() + 1));
+    check_revision(original);
+    if (progress.cancel)
+        throw std::runtime_error("Cancelled");
+
+    // Same-directory moves keep originals available for rollback without copying
+    // their payloads. Prepare all paths before moving anything.
+    const auto backup = temporary_sibling(first);
+    std::vector<std::pair<fs::path, fs::path>> moves;
+    moves.reserve(original.parts.size());
+    moves.emplace_back(first, backup / first.filename());
+    for (const auto& part : original.parts)
+        if (!same_name(part.path.wstring(), first.wstring()))
+            moves.emplace_back(part.path, backup / part.path.filename());
+    if (!CreateDirectoryW(backup.c_str(), nullptr))
+        check(last_error(), "Create volume recovery directory");
+    size_t moved = 0, published = 0;
+    try {
+        // Withdraw the entry point first; publish the new entry point last.
+        for (const auto& [source, saved] : moves) {
+            if (progress.cancel)
+                throw std::runtime_error("Cancelled");
+            if (!MoveFileExW(source.c_str(), saved.c_str(), MOVEFILE_WRITE_THROUGH))
+                check(last_error(), "Save original archive volume");
+            ++moved;
+        }
+        for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+            if (progress.cancel)
+                throw std::runtime_error("Cancelled");
+            (*it)->commit(Conflict::fail);
+            ++published;
+        }
+    } catch (...) {
+        bool restored = true;
+        for (size_t i = 0; i < published; ++i)
+            if (!DeleteFileW(parts[parts.size() - 1 - i]->destination.c_str()))
+                restored = false;
+        while (moved) {
+            const auto& [source, saved] = moves[--moved];
+            if (!MoveFileExW(saved.c_str(), source.c_str(), MOVEFILE_WRITE_THROUGH))
+                restored = false;
+        }
+        if (!restored)
+            throw std::runtime_error("Volume rollback incomplete; original files retained in the sibling .chaoszip-*.tmp recovery directory");
+        RemoveDirectoryW(backup.c_str());
+        throw;
+    }
+    // The new set is complete. Old volumes (including surplus parts) may now
+    // be removed. A cleanup failure leaves recoverable originals, not a failed edit.
+    std::error_code ec;
+    fs::remove_all(backup, ec);
+    if (ec)
+        ++progress.metadata_warnings;
 }
 }
 fs::path create(const fs::path& path, std::span<const fs::path> paths, Progress& progress, Conflict conflict,
@@ -445,8 +543,8 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             throw std::runtime_error("Cancelled");
         incoming.push_back({{}, safe_relative(folder).wstring(), 0, true});
     }
-    const auto originalSize = fs::file_size(dest);
-    const auto originalTime = fs::last_write_time(dest);
+    ArchiveRevision original;
+    std::optional<uint64_t> volumeLimit;
     StagedFile out(dest, progress);
     PasswordContext password(options.password, progress);
     PasswordPrompt reuse = [&password] { return password.value; };
@@ -461,7 +559,20 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
     std::vector<ReplacementRevision> replacementRevisions;
     {
         Session session(dest, progress, password, options.format);
-        verify_editable(session, dest);
+        original = session.revision();
+        if (options.expected_revision && original != *options.expected_revision)
+            throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+        verify_editable(session, original);
+        if (session.split_archive)
+            volumeLimit = numbered_limit(dest, original);
+        auto reject_source = [&](const Input& file) {
+            if (!file.disk.empty() && std::ranges::any_of(original.parts, [&](const ArchivePart& part) {
+                    return same_name(part.path.wstring(), fs::absolute(file.disk).lexically_normal().wstring());
+                }))
+                throw std::runtime_error("Cannot include an archive volume in itself");
+        };
+        for (const auto& file : incoming)
+            reject_source(file);
         detectedFormat = session.format_name;
         encryptedHeaders = session.format == sevenZipId && password.requested && password.value.has_value();
         encryptedArchive = encryptedHeaders;
@@ -486,6 +597,7 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             auto files = collect_inputs(dest, std::span{&replacement.disk, size_t{1}}, progress);
             if (files.size() != 1 || files.front().directory)
                 throw std::runtime_error("Replacement must be one regular file");
+            reject_source(files.front());
             files.front().name = safe_relative(old.path).wstring();
             incoming.push_back(std::move(files.front()));
         }
@@ -665,10 +777,17 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
         if (fs::file_size(replacement.disk) != replacement.size ||
             fs::last_write_time(replacement.disk) != replacement.time)
             throw std::runtime_error("Replacement file changed while updating; save it and try again");
-    if (fs::file_size(dest) != originalSize || fs::last_write_time(dest) != originalTime)
-        throw std::runtime_error("Archive changed during update; reopen it before continuing");
-    progress.begin(Phase::publishing);
-    out.commit(Conflict::replace);
+    check_revision(original);
+    if (volumeLimit) {
+        if (!encryptedArchive) {
+            out.stream.Reset();
+            run_extract(out.temporary, {}, progress, true, Conflict::fail, ReadOptions{.format = detectedFormat});
+        }
+        replace_volumes(out, dest, *volumeLimit, original, progress);
+    } else {
+        progress.begin(Phase::publishing);
+        out.commit(Conflict::replace);
+    }
 }
 
 }

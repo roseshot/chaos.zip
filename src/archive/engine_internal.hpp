@@ -194,6 +194,7 @@ void directory(const fs::path&);
 void directory_tree(const fs::path&);
 DWORD attributes(const fs::path&);
 void restore_metadata(const fs::path&, const Metadata&, bool, Progress&) noexcept;
+fs::path temporary_sibling(const fs::path&);
 struct StagedFile {
     fs::path temporary;
     fs::path destination;

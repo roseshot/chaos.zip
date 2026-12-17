@@ -8,7 +8,7 @@ release or merge gate.
    encryption/passwords, selected operations, updates, multi-volume handling,
    metadata and safe file semantics. This batch is underway: 7z/ZIP creation,
    password callbacks, compression levels, selected extraction, staged
-   7z/ZIP updates, dynamic upstream format discovery/creation, content-first detection and tests. Multi-volume and multi-password editing remain open.
+   7z/ZIP updates, dynamic upstream format discovery/creation, content-first detection and tests. Format-specific multi-volume and multi-password editing remain open.
 2. Native experience: directory navigation, recursive search, sorting and selection
    are implemented in the current batch; remaining work includes tabs,
    Fluent visuals, keyboard access, accessibility, DPI and background tasks.
@@ -32,8 +32,7 @@ Basic workflows continued: temporary file opening, nested read-only archive view
 parent navigation, timestamp and ordinary attribute preservation, regression tests.
 
 Basic archive batch: generic numbered volume creation, upstream seekable split
-reading, method strings and solid mode, roundtrip and conflict tests. Updating
-existing split sets and Explorer drag-out remain open.
+reading, method strings and solid mode, roundtrip and conflict tests. Format-specific volume updates and Explorer drag-out remain follow-up work.
 
 Appearance batch: installed fonts, independent point sizes, Latin/digit/CJK runs,
 OpenType features, DPI/text-scale changes, theme preference, portable persistence
@@ -52,7 +51,7 @@ layers during initial development. Test cross-section preservation and reset.
 
 Archive editing batch: single-password 7z/ZIP updates, encrypted source and staged
 result authentication, explicit entry replacement and external file writeback with
-archive revision checks. Multi-password updates, multi-volume updates, and shell
+archive revision checks. Multi-password updates, format-specific volume updates, and shell
 drag-out remain follow-up work.
 
 Native workspace batch: independent archive tabs with nested temporary-file
@@ -102,8 +101,11 @@ validation errors and independently persisted language preference. Add translati
 and native resource coverage when adding a locale. Keep diagnostic details and all
 machine-readable keys independent of the UI locale. No legacy translation layer.
 
-Multi-volume workspace batch: retain the physical revision of the primary file
-and sibling streams opened by the successful upstream handler (including Split
-transport), use it for existing view consistency checks, and show aggregate
-physical size in Properties. Test joined and raw Split views, changed and missing
-siblings, and standalone archives. Multi-volume rewriting remains open.
+Multi-volume archive batch: generic numbered 7z/ZIP creation, upstream seekable
+Split reading, physical revision tracking and aggregate size, ordinary and
+single-password editing (add, replace, rename, remove and new folders), logical
+staging, set growth/shrink, first-part-last publication and original-volume
+rollback. The same editing commands and revision checks operate on standalone
+and numbered archives. Tests cover raw/joined views, changed/missing parts,
+locked-volume rollback, growth/shrink, payload roundtrip and encrypted edits.
+Format-specific volume rewriting and multi-password editing remain open.

@@ -92,7 +92,7 @@ public:
     std::map<fs::path, ArchivePart> parts;
     OpenCallback(Progress& p, PasswordContext& password, const fs::path& path, std::wstring logicalName = {},
                  std::optional<UInt64> logicalSize = {})
-        : p_(p), password_(password), path_(fs::absolute(path)), logical_name_(std::move(logicalName)),
+        : p_(p), password_(password), path_(fs::absolute(path).lexically_normal()), logical_name_(std::move(logicalName)),
           logical_size_(logicalSize) {}
     HRESULT STDMETHODCALLTYPE GetProperty(PROPID id, PROPVARIANT* value) noexcept override {
         if (!value)
@@ -344,7 +344,7 @@ std::wstring fallback_name(const Handler& handler, const fs::path& path) {
 Session::Session(const fs::path& path, Progress& progress, PasswordContext& password, std::wstring_view requested) {
     progress.begin(Phase::scanning, ProgressUnit::unknown);
     stream.Attach(open_input(path, &progress));
-    primary = snapshot(fs::absolute(path));
+    primary = snapshot(fs::absolute(path).lexically_normal());
     auto available = handlers(lib, false);
     fs::path logicalPath = path;
     // Numeric volume names are a transport hint, not an archive format
@@ -533,6 +533,17 @@ ArchiveRevision Session::revision() const {
 }
 namespace chaoszip {
 using namespace archive_detail;
+void check_revision(const ArchiveRevision& expected) {
+    for (const auto& part : expected.parts) {
+        std::error_code ec;
+        const auto size = fs::file_size(part.path, ec);
+        if (ec || size != part.size)
+            throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+        const auto modified = fs::last_write_time(part.path, ec);
+        if (ec || modified != part.modified)
+            throw std::runtime_error("The archive changed on disk. Reopen it before continuing.");
+    }
+}
 std::vector<FormatInfo> formats() {
     Library lib;
     auto available = handlers(lib, true);

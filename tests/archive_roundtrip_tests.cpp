@@ -2,7 +2,6 @@
 #include "model/browser.hpp"
 #include "model/export.hpp"
 #include "model/quick_archive.hpp"
-#include "model/workspace.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -197,7 +196,7 @@ void roundtrip() {
             }
         }
         require(split.revision.parts.size() == partCount && split.revision.size() == totalBytes);
-        model::check_revision(split.revision);
+        check_revision(split.revision);
         bool collision = false;
         try {
             create(base, std::array{input}, p, Conflict::replace, options);
@@ -206,39 +205,120 @@ void roundtrip() {
         }
         require(collision);
         test(first, p, ReadOptions{.format = split.format});
-        bool editRejected = false;
-        const std::array remove{uint32_t{0}};
-        try {
-            edit(first, {}, p, EditOptions{.remove = remove, .format = split.format});
-        } catch (...) {
-            editRejected = true;
-        }
-        require(editRejected);
-        test(first, p, ReadOptions{.format = split.format});
         // A changed or missing sibling must invalidate the same open view.
         const auto originalTime = fs::last_write_time(second);
         fs::last_write_time(second, originalTime - std::chrono::hours(1));
         bool changed = false;
         try {
-            model::check_revision(split.revision);
+            check_revision(split.revision);
         } catch (const std::runtime_error&) {
             changed = true;
         }
         require(changed);
         fs::last_write_time(second, originalTime);
-        model::check_revision(split.revision);
+        check_revision(split.revision);
         const auto moved = fs::path(second.wstring() + L".moved");
         fs::rename(second, moved);
         bool missing = false;
         try {
-            model::check_revision(split.revision);
+            check_revision(split.revision);
         } catch (const std::runtime_error&) {
             missing = true;
         }
         require(missing);
         fs::rename(moved, second);
-        model::check_revision(split.revision);
+        check_revision(split.revision);
         test(first, p, ReadOptions{.format = split.format});
+
+        const auto unrelated = fs::path(base.wstring() + L".999");
+        std::ofstream(unrelated) << "unrelated";
+        const std::array cancelledRename{RenameEntry{0, L"cancelled.txt"}};
+        p.cancel = true;
+        bool cancelled = false;
+        try {
+            edit(first, {}, p, EditOptions{.format = split.format, .rename = cancelledRename});
+        } catch (...) {
+            cancelled = true;
+        }
+        p.reset();
+        require(cancelled);
+        check_revision(split.revision);
+        // A locked sibling makes publication fail after the first part has been
+        // withdrawn. All original bytes and timestamps must survive rollback.
+        const std::array rename{RenameEntry{0, L"renamed.txt"}};
+        HANDLE locked = CreateFileW(second.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        require(locked != INVALID_HANDLE_VALUE);
+        bool rolledBack = false;
+        try {
+            edit(first, {}, p, EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
+        } catch (...) {
+            rolledBack = true;
+        }
+        CloseHandle(locked);
+        require(rolledBack);
+        check_revision(split.revision);
+        test(first, p, ReadOptions{.format = split.format});
+        require(list(first, p).front().path == L"hello.txt");
+
+        auto large = root / L"split-payload.bin";
+        {
+            std::ofstream payload(large, std::ios::binary);
+            uint32_t random = 123456789;
+            for (size_t i = 0; i < 4096; ++i) {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                payload.put(static_cast<char>(random & 255));
+            }
+        }
+        edit(first, std::array{large}, p, EditOptions{.format = split.format, .rename = rename,
+                                                     .expected_revision = &split.revision});
+        auto grown = inspect(first, p);
+        require(grown.entries.size() == 2 && grown.revision.parts.size() > split.revision.parts.size());
+        bool stale = false;
+        try {
+            edit(first, {}, p, EditOptions{.format = split.format, .rename = rename, .expected_revision = &split.revision});
+        } catch (...) {
+            stale = true;
+        }
+        require(stale);
+        check_revision(grown.revision);
+        auto largeEntry = std::ranges::find_if(grown.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
+        require(largeEntry != grown.entries.end());
+        const std::array replace{Replacement{static_cast<uint32_t>(largeEntry - grown.entries.begin()), input}};
+        edit(first, {}, p, EditOptions{.format = split.format, .replacements = replace, .expected_revision = &grown.revision});
+        auto shrunk = inspect(first, p);
+        require(shrunk.revision.parts.size() < grown.revision.parts.size());
+        for (const auto& part : grown.revision.parts)
+            if (std::ranges::none_of(shrunk.revision.parts, [&](const ArchivePart& item) { return item.path == part.path; }))
+                require(!fs::exists(part.path));
+        const std::array folders{std::wstring(L"empty")};
+        edit(first, {}, p, EditOptions{.format = split.format, .folders = folders});
+        auto result = inspect(first, p);
+        auto removeEntry = std::ranges::find_if(result.entries, [](const Entry& item) { return item.path == L"split-payload.bin"; });
+        require(removeEntry != result.entries.end());
+        const std::array remove{static_cast<uint32_t>(removeEntry - result.entries.begin())};
+        edit(first, {}, p, EditOptions{.remove = remove, .format = split.format});
+        auto final = inspect(first, p);
+        require(final.entries.size() == 2);
+        require(std::ranges::any_of(final.entries, [](const Entry& item) { return item.directory && item.path == L"empty"; }));
+        test(first, p, ReadOptions{.format = split.format});
+        auto finalOut = root / (std::wstring(L"split-edited-") + format);
+        extract(first, finalOut, p);
+        std::ifstream renamedData(finalOut / L"renamed.txt", std::ios::binary);
+        require(std::string(std::istreambuf_iterator<char>(renamedData), {}) == "hello chaos");
+        require(fs::is_directory(finalOut / L"empty"));
+        std::ifstream unrelatedData(unrelated);
+        require(std::string(std::istreambuf_iterator<char>(unrelatedData), {}) == "unrelated");
+        unrelatedData.close();
+        fs::remove(unrelated);
+        const auto one = create(root / (std::wstring(L"one-volume.") + format), std::array{input}, p,
+                                Conflict::fail, CreateOptions{.format = format, .volume_bytes = 65536});
+        auto single = inspect(one, p);
+        require(single.revision.parts.size() == 1);
+        edit(one, std::array{large}, p, EditOptions{.format = format, .expected_revision = &single.revision});
+        require(list(one, p).size() == 2);
+        test(one, p);
     }
     create(arc, std::array{input}, p);
     // Detection is driven by content, not the extension.
@@ -248,7 +328,7 @@ void roundtrip() {
     const auto standalone = inspect(disguised, p);
     require(standalone.format == L"7z" && standalone.revision.parts.size() == 1);
     require(standalone.revision.size() == fs::file_size(disguised));
-    model::check_revision(standalone.revision);
+    check_revision(standalone.revision);
     require(inspect(extensionless, p).format == L"7z");
     auto decoded = inspect(disguised, p);
     test(disguised, p, ReadOptions{.format = decoded.format});
@@ -396,6 +476,33 @@ void roundtrip() {
         std::ifstream f(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(f), {});
     };
+    // A single-password split set uses the same authentication and preservation
+    // path as a standalone archive; wrong passwords never withdraw any volume.
+    for (auto format : {L"7z", L"zip"}) {
+        auto target = create(root / (std::wstring(L"secure-split.") + format), std::array{input}, p, Conflict::fail,
+                             CreateOptions{.format = format, .password = password,
+                                           .encrypt_headers = std::wstring_view(format) == L"7z", .volume_bytes = 64});
+        auto before = inspect(target, p, read);
+        std::vector<std::string> bytes;
+        for (const auto& part : before.revision.parts)
+            bytes.push_back(read_bytes(part.path));
+        bool rejected = false;
+        try {
+            edit(target, std::array{added}, p,
+                 EditOptions{.format = format, .password = [] { return std::optional{std::wstring(L"bad")}; }});
+        } catch (...) {
+            rejected = true;
+        }
+        require(rejected);
+        check_revision(before.revision);
+        for (size_t i = 0; i < bytes.size(); ++i)
+            require(read_bytes(before.revision.parts[i].path) == bytes[i]);
+        edit(target, std::array{added}, p, EditOptions{.format = format, .password = read.password,
+                                                     .expected_revision = &before.revision});
+        auto entries = list(target, p, read);
+        require(entries.size() == 2 && std::ranges::all_of(entries, [](const Entry& item) { return item.encrypted; }));
+        test(target, p, read);
+    }
     for (auto format : {L"7z", L"zip"}) {
         for (bool headers : {false, true}) {
             if (headers && std::wstring_view(format) == L"zip")

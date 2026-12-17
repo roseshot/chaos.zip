@@ -73,3 +73,11 @@ the primary file and sibling streams from the selected handler and optional
 Split transport. The workspace and external-copy records own that same revision;
 existing view checks compare its file sizes and timestamps, and Properties
 reports the combined physical size. No guessed volume sequence is enumerated.
+
+Numbered 7z/ZIP updates use the upstream inner writer over Split's joined
+seekable input, one logical staged archive and the same streaming volume
+staging used for creation. The archive module owns revision validation;
+UI edits pass their open-view revision to the writer. Publication withdraws
+the old entry point, retains original files in a sibling recovery directory,
+and publishes the new entry point last. Rollback restores originals on failure;
+this is not a multi-file filesystem transaction.

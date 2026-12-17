@@ -62,8 +62,8 @@ Raw single-stream names fall back to the archive name. The volume callback suppo
 engine-requested sibling volume files; it refuses traversal and reparse targets.
 Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
 options are not inferred from the presence of ISetProperties.
-It does not yet support updating multi-volume archives, multi-password archive updates,
-or full filesystem metadata restoration. Ordinary standalone 7z/ZIP
+It does not yet support editing format-specific multi-volume archives, multi-password archive updates,
+or full filesystem metadata restoration. Ordinary standalone and generic numbered 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
 an update succeeds. Existing entries are copied by the engine, not unpacked to disk.
@@ -133,7 +133,7 @@ Native menus, context menus and keyboard shortcuts expose open/create/close,
 refresh, add, rename, new folder, remove, extract selected/all, test, copy paths,
 and properties. Mixed file/folder drag-and-drop offers create or add (and open
 for a single file). Rename and empty-folder creation use staged 7z/ZIP updates;
-implicit folder renames update all descendants. Existing multi-volume archives remain read-only for edits. No automatic execution of archive entries. Double-clicking a file offers opening a
+implicit folder renames update all descendants. Generic numbered 7z/ZIP sets support the same editing commands; format-specific volume containers remain read-only for edits. No automatic execution of archive entries. Double-clicking a file offers opening a
 separate temporary copy in the Windows associated application after confirmation.
 Temporary external copies are marked with Internet-zone information when supported
 and retained after launch (external applications may still use them). Use Edit → Write back last opened file after saving in the external application;
@@ -162,11 +162,20 @@ is not a filesystem transaction; partial publication is rolled back best-effort.
 Open `.001` uses upstream Split's seekable stream and then probes the inner
 format without writing a merged archive. Explicit Split opens the raw transport.
 Format-specific multi-volume containers are handled only to the extent upstream
-callbacks support them; numbered sets cannot yet be edited in place. The GUI's
+callbacks support them. Generic numbered 7z/ZIP sets can be edited in place. The GUI's
 external-change check covers the primary file and every sibling volume actually
 opened by the selected upstream handler. Archive properties report their combined
 physical size. Unopened siblings (including newly added volumes) are not tracked;
 reopen to discover them. This is not a filesystem transaction.
+Edits use the same upstream writer as standalone archives, verify the logical
+staged output, then split it using the first existing part's size. The set can
+grow or shrink; obsolete parts are removed only after successful publication.
+Original volumes are moved into a unique sibling recovery directory before
+publishing the new first part last. Cancellation or a failed move rolls back
+best-effort. If rollback is blocked, original files remain in the recovery
+directory (`.chaoszip-*.tmp`); do not delete it until recovery is complete.
+Unrelated numbered files are never overwritten. A process crash or concurrent
+filesystem mutation is not transactionally recoverable by the app.
 7z and ZIP accept optional upstream method strings (e.g. `LZMA2:d=16m` or
 `Deflate`); 7z also exposes solid mode. Blank keeps engine defaults. The engine
 validates codec options; this is not a separate codec or method whitelist.
@@ -232,7 +241,7 @@ See [C++ style](docs/cpp-style.md) for the shared formatting rules.
 
 ### Encrypted archive updates
 
-Standalone 7z and ZIP archives can be edited using a single password. The engine
+Standalone and generic numbered 7z and ZIP archives can be edited using a single password. The engine
 authenticates the original archive before updating and tests the staged result
 before publishing it. Header encryption is preserved for 7z; new/replacement
 nonempty payloads in encrypted archives are encrypted, with ZIP AES256 for new
@@ -241,7 +250,7 @@ Multi-password archives and encryption changes the engine cannot preserve are
 not published. These checks require additional full decode passes for encrypted
 updates. External writeback is explicit and applies to the last opened regular
 file from an unchanged top-level archive; it is not automatic monitoring or a
-persistent edit session. Nested and multi-volume edits remain unsupported.
+persistent edit session. Nested and format-specific multi-volume edits remain unsupported.
 
 ### Tabs and process protection
 

@@ -93,6 +93,7 @@ struct ArchiveRevision {
     }
     bool operator==(const ArchiveRevision&) const = default;
 };
+void check_revision(const ArchiveRevision&);
 struct ArchiveListing {
     std::wstring format;
     std::vector<Entry> entries;
@@ -125,6 +126,7 @@ struct EditOptions {
     std::span<const std::wstring> folders{}; // Full archive-relative paths.
     std::span<const Replacement> replacements{};
     PasswordPrompt password{};
+    const ArchiveRevision* expected_revision = nullptr; // Optional open-view snapshot.
 };
 void edit(const fs::path&, std::span<const fs::path> additions, Progress&, const EditOptions& = {});
 [[nodiscard]] fs::path safe_relative(std::wstring name);
