@@ -5,15 +5,15 @@
 #include <string>
 #include <string_view>
 namespace chaoszip::config {
-inline constexpr wchar_t filename[]=L"chaoszip.ini";
+inline constexpr wchar_t filename[] = L"chaoszip.ini";
 struct Settings {
     appearance::Preferences appearance;
-    hotkeys::Bindings hotkeys=chaoszip::hotkeys::defaults();
-    bool operator==(const Settings&) const=default;
+    hotkeys::Bindings hotkeys = chaoszip::hotkeys::defaults();
+    bool operator==(const Settings&) const = default;
 };
 // UTF-8 INI, with independent section parsing and one publication path.
 [[nodiscard]] std::string serialize(const Settings&);
 [[nodiscard]] Settings parse(std::string_view);
 [[nodiscard]] Settings load(const std::filesystem::path&);
-void save(const std::filesystem::path&,const Settings&);
+void save(const std::filesystem::path&, const Settings&);
 }

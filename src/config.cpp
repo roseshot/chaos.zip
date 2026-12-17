@@ -6,77 +6,110 @@
 #include <stdexcept>
 #include <utility>
 namespace chaoszip::config {
-namespace fs=std::filesystem;
+namespace fs = std::filesystem;
 namespace {
-std::string read_bytes(const fs::path& path){
-    std::ifstream file(path,std::ios::binary);
-    if(!file)throw std::runtime_error("Cannot read configuration");
-    std::string data(std::istreambuf_iterator<char>(file),{});
-    if(file.bad())throw std::runtime_error("Cannot read configuration");
+std::string read_bytes(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("Cannot read configuration");
+    std::string data(std::istreambuf_iterator<char>(file), {});
+    if (file.bad())
+        throw std::runtime_error("Cannot read configuration");
     return data;
 }
-std::wstring from_utf8(std::string_view text){
-    if(text.empty())return {};
-    if(!std::in_range<int>(text.size()))throw std::length_error("Configuration exceeds Windows text API capacity");
-    auto size=static_cast<int>(text.size());
-    int length=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),size,nullptr,0);
-    if(!length)throw std::runtime_error("Invalid UTF-8 configuration");
-    std::wstring result(length,L'\0');
-    if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),size,result.data(),length)!=length)
+std::wstring from_utf8(std::string_view text) {
+    if (text.empty())
+        return {};
+    if (!std::in_range<int>(text.size()))
+        throw std::length_error("Configuration exceeds Windows text API capacity");
+    auto size = static_cast<int>(text.size());
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
+    if (!length)
+        throw std::runtime_error("Invalid UTF-8 configuration");
+    std::wstring result(length, L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, result.data(), length) != length)
         throw std::runtime_error("Cannot decode configuration");
     return result;
 }
-std::string to_utf8(std::wstring_view text){
-    if(text.empty())return {};
-    if(!std::in_range<int>(text.size()))throw std::length_error("Configuration exceeds Windows text API capacity");
-    auto size=static_cast<int>(text.size());
-    int length=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),size,nullptr,0,nullptr,nullptr);
-    if(!length)throw std::runtime_error("Invalid Unicode configuration");
-    std::string result(length,'\0');
-    if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),size,result.data(),length,nullptr,nullptr)!=length)
+std::string to_utf8(std::wstring_view text) {
+    if (text.empty())
+        return {};
+    if (!std::in_range<int>(text.size()))
+        throw std::length_error("Configuration exceeds Windows text API capacity");
+    auto size = static_cast<int>(text.size());
+    int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), size, nullptr, 0, nullptr, nullptr);
+    if (!length)
+        throw std::runtime_error("Invalid Unicode configuration");
+    std::string result(length, '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), size, result.data(), length, nullptr,
+                            nullptr) != length)
         throw std::runtime_error("Cannot encode configuration");
     return result;
 }
 }
-std::string serialize(const Settings& settings){
-    return "[appearance]\n"+to_utf8(appearance::serialize(settings.appearance))+
-        "\n[hotkeys]\n"+hotkeys::serialize(settings.hotkeys);
+std::string serialize(const Settings& settings) {
+    return "[appearance]\n" + to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" +
+           hotkeys::serialize(settings.hotkeys);
 }
-Settings parse(std::string_view text){
-    if(text.starts_with("\xef\xbb\xbf"))text.remove_prefix(3);
+Settings parse(std::string_view text) {
+    if (text.starts_with("\xef\xbb\xbf"))
+        text.remove_prefix(3);
     // Validate the entire file, including sections not understood by this build.
     (void)from_utf8(text);
-    enum class Section { unknown,appearance,hotkeys } section=Section::unknown;
-    std::string appearanceText,hotkeyText;
-    while(!text.empty()){
-        auto end=text.find('\n');auto line=text.substr(0,end);
-        if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
-        if(line.starts_with('[')){
-            section=line=="[appearance]"?Section::appearance:line=="[hotkeys]"?Section::hotkeys:Section::unknown;
-        }else if(!line.empty()&&!line.starts_with(';')&&!line.starts_with('#')){
-            auto* destination=section==Section::appearance?&appearanceText:section==Section::hotkeys?&hotkeyText:nullptr;
-            if(destination){destination->append(line);destination->push_back('\n');}
+    enum class Section { unknown, appearance, hotkeys } section = Section::unknown;
+    std::string appearanceText, hotkeyText;
+    while (!text.empty()) {
+        auto end = text.find('\n');
+        auto line = text.substr(0, end);
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        if (line.starts_with('[')) {
+            section = line == "[appearance]" ? Section::appearance
+                      : line == "[hotkeys]"  ? Section::hotkeys
+                                             : Section::unknown;
+        } else if (!line.empty() && !line.starts_with(';') && !line.starts_with('#')) {
+            auto* destination = section == Section::appearance ? &appearanceText
+                                : section == Section::hotkeys  ? &hotkeyText
+                                                               : nullptr;
+            if (destination) {
+                destination->append(line);
+                destination->push_back('\n');
+            }
         }
-        if(end==text.npos)break;
-        text.remove_prefix(end+1);
+        if (end == text.npos)
+            break;
+        text.remove_prefix(end + 1);
     }
-    return {appearance::parse(from_utf8(appearanceText)),hotkeys::parse(hotkeyText)};
+    return {appearance::parse(from_utf8(appearanceText)), hotkeys::parse(hotkeyText)};
 }
-Settings load(const fs::path& path){
-    if(!fs::exists(path))return {};
+Settings load(const fs::path& path) {
+    if (!fs::exists(path))
+        return {};
     return parse(read_bytes(path));
 }
-void save(const fs::path& path,const Settings& settings){
-    auto data=serialize(settings);
-    GUID id{};if(FAILED(CoCreateGuid(&id)))throw std::runtime_error("Cannot name configuration temporary file");
-    wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name configuration temporary file");
-    auto temp=path.parent_path()/(std::wstring(L".chaoszip-config-")+name+L".tmp");
-    struct Cleanup{fs::path path;~Cleanup(){DeleteFileW(path.c_str());}} cleanup{temp};
-    std::ofstream file(temp,std::ios::binary|std::ios::trunc);
-    if(!file)throw std::runtime_error("Cannot write portable configuration");
-    file.write(data.data(),static_cast<std::streamsize>(data.size()));file.close();
-    if(!file)throw std::runtime_error("Cannot save portable configuration");
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|MOVEFILE_REPLACE_EXISTING))
+void save(const fs::path& path, const Settings& settings) {
+    auto data = serialize(settings);
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id)))
+        throw std::runtime_error("Cannot name configuration temporary file");
+    wchar_t name[40]{};
+    if (!StringFromGUID2(id, name, 40))
+        throw std::runtime_error("Cannot name configuration temporary file");
+    auto temp = path.parent_path() / (std::wstring(L".chaoszip-config-") + name + L".tmp");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() {
+            DeleteFileW(path.c_str());
+        }
+    } cleanup{temp};
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    if (!file)
+        throw std::runtime_error("Cannot write portable configuration");
+    file.write(data.data(), static_cast<std::streamsize>(data.size()));
+    file.close();
+    if (!file)
+        throw std::runtime_error("Cannot save portable configuration");
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
         throw std::runtime_error("Cannot publish portable configuration");
 }
 }
