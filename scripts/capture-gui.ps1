@@ -85,6 +85,17 @@ public static class ChaosGui {
         }
         return 0;
     }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string title);
+    public static long TabCount(IntPtr tabs) {
+        IntPtr count;
+        if(SendMessageTimeout(tabs,0x1304,IntPtr.Zero,IntPtr.Zero,2,1000,out count)==IntPtr.Zero)return -1;
+        return count.ToInt64();
+    }
+    public static long TabSelected(IntPtr tabs) {
+        IntPtr index;
+        if(SendMessageTimeout(tabs,0x130B,IntPtr.Zero,IntPtr.Zero,2,1000,out index)==IntPtr.Zero)return -1;
+        return index.ToInt64();
+    }
     public static long ListCount(IntPtr list) {
         IntPtr count;
         if(SendMessageTimeout(list,0x1004,IntPtr.Zero,IntPtr.Zero,2,1000,out count)==IntPtr.Zero)return -1;
@@ -158,6 +169,28 @@ function Save-Window([IntPtr]$Window,[string]$Name) {
         [void][ChaosGui]::SetWindowPos($Window,[IntPtr](-2),0,0,0,0,0x13)
     }
 }
+function Invoke-Menu([IntPtr]$Main,[string]$Label) {
+    $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$Label)
+    if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $Label" }
+    if (-not [ChaosGui]::PostMessage($Main,0x111,[IntPtr]$command,[IntPtr]::Zero)) { throw "Cannot invoke $Label" }
+}
+function Test-Tabs([IntPtr]$Main,[IntPtr]$List) {
+    # Exercise actual native controls and menu commands, independent of foreground focus.
+    $tabs = [ChaosGui]::FindWindowEx($Main,[IntPtr]::Zero,'SysTabControl32',$null)
+    if ($tabs -eq [IntPtr]::Zero) { throw 'Native tab control missing' }
+    $entries = [ChaosGui]::ListCount($List)
+    if ([ChaosGui]::TabCount($tabs) -ne 1 -or $entries -lt 4) { throw 'Unexpected initial tab state' }
+    Invoke-Menu $Main 'New tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 2 -and [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'new empty tab')
+    Invoke-Menu $Main 'Previous tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'restore archive tab')
+    Save-Window $Main 'tabs.png'
+    Invoke-Menu $Main 'Next tab'
+    [void](Wait-Until { [ChaosGui]::TabSelected($tabs) -eq 1 -and [ChaosGui]::ListCount($List) -eq 0 } 'next empty tab')
+    Invoke-Menu $Main 'Close tab'
+    [void](Wait-Until { [ChaosGui]::TabCount($tabs) -eq 1 -and [ChaosGui]::TabSelected($tabs) -eq 0 -and [ChaosGui]::ListCount($List) -eq $entries } 'close tab and restore archive')
+    Write-Host 'Native tab open/switch/close smoke test passed.'
+}
 function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
     $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
     if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $MenuLabel" }
@@ -204,6 +237,7 @@ try {
             if ($theme.Id -eq 1) {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'
+                Test-Tabs $main $list
             }
         } catch {
             Write-Host ([ChaosGui]::Describe($process.Id))

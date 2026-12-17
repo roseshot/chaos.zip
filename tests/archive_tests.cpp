@@ -1,6 +1,7 @@
 #include "archive.hpp"
 #include "browser.hpp"
 #include "config.hpp"
+#include "security.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -115,11 +116,19 @@ void large_files() {
 }
 int main(int argc, char** argv) {
     try {
+        const auto mitigation = chaoszip::security::harden_process();
+        std::println("Process mitigations: heap={}, DLL search={}, bottom-up ASLR={}, high entropy={}, System32={}, CFG={}",
+                     mitigation.heap_termination, mitigation.restricted_dll_search, mitigation.bottom_up_aslr,
+                     mitigation.high_entropy_aslr, mitigation.prefer_system32, mitigation.control_flow_guard);
         namespace hk = chaoszip::hotkeys;
         auto keys = hk::defaults();
         require(hk::valid(keys));
         require(hk::lookup(keys, {'O', hk::ctrl}) == hk::Action::open);
         require(hk::lookup(keys, {VK_RETURN, 0}) == hk::Action::activate);
+        require(hk::lookup(keys, {'T', hk::ctrl}) == hk::Action::new_tab);
+        require(hk::lookup(keys, {VK_TAB, hk::ctrl}) == hk::Action::next_tab);
+        require(hk::lookup(keys, {VK_TAB, hk::ctrl | hk::shift}) == hk::Action::previous_tab);
+        require(hk::lookup(keys, {'W', hk::ctrl | hk::shift}) == hk::Action::close_tab);
         require(!hk::valid(hk::Chord{VK_F4, hk::alt}));
         require(!hk::valid(hk::Chord{VK_CONTROL, 0}));
         require(hk::native_edit_key({'C', hk::ctrl}) && !hk::native_edit_key({'O', hk::ctrl}));

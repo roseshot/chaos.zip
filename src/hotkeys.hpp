@@ -33,6 +33,11 @@ enum class Action : size_t {
     preferences,
     exit_app,
     write_back,
+    new_tab,
+    close_tab,
+    next_tab,
+    previous_tab,
+    reveal_archive,
     count
 };
 enum Modifier : uint8_t { ctrl = 1, shift = 2, alt = 4 };

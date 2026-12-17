@@ -54,3 +54,8 @@ Archive editing batch: single-password 7z/ZIP updates, encrypted source and stag
 result authentication, explicit entry replacement and external file writeback with
 archive revision checks. Multi-password updates, multi-volume updates, and shell
 drag-out remain follow-up work.
+
+Native workspace batch: independent archive tabs with nested temporary-file
+ownership, configurable tab navigation and Explorer reveal. First-party memory
+hardening uses MSVC stack cookies, CFG, NX/ASLR, x64 CET marking and compatible
+Windows process policies. Explorer drag-out and association registration remain open.

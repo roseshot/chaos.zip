@@ -64,6 +64,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run native ARM64 regression tests
+        shell: pwsh
+        run: ctest --test-dir build -C Release --verbose
       - name: Capture real application windows
         shell: pwsh
         run: |
@@ -79,12 +82,12 @@ jobs:
           $remote = (git rev-parse FETCH_HEAD).Trim()
           if ($source -ne $remote) { Write-Host 'Source changed; newer run owns screenshots.'; exit 0 }
           New-Item -ItemType Directory -Force screenshots | Out-Null
-          foreach ($name in @('main-light.png','main-dark.png','appearance.png','hotkeys.png')) {
+          foreach ($name in @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png')) {
             $image = Join-Path "$env:RUNNER_TEMP/chaoszip-screenshots" $name
             if (-not (Test-Path $image -PathType Leaf)) { throw "Missing screenshot: $name" }
             Copy-Item $image (Join-Path screenshots $name) -Force
           }
-          git add -- screenshots/main-light.png screenshots/main-dark.png screenshots/appearance.png screenshots/hotkeys.png
+          git add -- screenshots/main-light.png screenshots/main-dark.png screenshots/appearance.png screenshots/hotkeys.png screenshots/tabs.png
           if ($LASTEXITCODE -ne 0) { throw 'Cannot stage screenshots' }
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { Write-Host 'Screenshots unchanged'; exit 0 }

@@ -65,7 +65,14 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test paths and archive roundtrip
         if: matrix.arch == 'x64'
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --verbose
+      - name: Inspect PE memory mitigations
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $dumpbin.FullName /headers /loadconfig build/Release/chaos.zip.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Inspect native binary imports
         shell: pwsh
         run: |

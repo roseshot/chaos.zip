@@ -1,6 +1,7 @@
 #include "archive.hpp"
 #include "browser.hpp"
 #include "config.hpp"
+#include "security.hpp"
 #include "dialogs.h"
 #include <Windows.h>
 #include <windowsx.h>
@@ -11,6 +12,7 @@
 #include <dwrite_1.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <wrl/client.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -66,12 +68,19 @@ enum {
     Appearance,
     HotkeySettings,
     ActivateEntry,
-    WriteBack
+    WriteBack,
+    TabStrip,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    RevealArchive
 };
 constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,      Remove,     Extract,        ExtractSelected, ExtractAll, Test,
     Cancel,    Rename,     NewFolder,    Refresh,  Up,         ActivateEntry,  SelectAll,       CopyPaths,  Properties,
-    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp,         WriteBack};
+    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp, WriteBack,
+    NewTab, CloseTab, NextTab, PreviousTab, RevealArchive};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -109,8 +118,25 @@ struct TemporaryDirectory {
         }
     }
 };
-struct State {
-    HWND hwnd{}, list{}, status{}, previous{}, next{}, up{}, address{}, search{}, meter{}, metrics{};
+// One independently owned view, including its nested archive lifetimes.
+struct ArchiveView {
+    fs::path current;
+    std::vector<ParentArchive> parents;
+    std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
+    std::optional<ExternalCopy> externalCopy;
+    std::vector<Entry> entries;
+    std::vector<BrowserRow> rows;
+    std::wstring directory, query, currentFormat;
+    Revision currentRevision{};
+    int sortColumn = 0;
+    bool descending = false;
+    size_t pageStart = 0;
+};
+struct State : ArchiveView {
+    HWND hwnd{}, list{}, status{}, previous{}, next{}, up{}, address{}, search{}, meter{}, metrics{}, tabBar{};
+    // The active view lives in the base object. Only inactive slots hold their data.
+    std::vector<ArchiveView> tabs = std::vector<ArchiveView>(1);
+    size_t activeTab = 0;
     HMENU menu{};
     std::array<HWND, 7> buttons{};
     UINT dpi = 96;
@@ -129,15 +155,13 @@ struct State {
         if (monoFont)
             DeleteObject(monoFont);
     }
-    fs::path current, pendingPath;
-    std::vector<ParentArchive> parents;
-    std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
+    fs::path pendingPath;
     std::unique_ptr<TemporaryDirectory> pendingTemp;
     fs::path pendingExternal;
-    std::optional<ExternalCopy> externalCopy, pendingExternalCopy;
+    std::optional<ExternalCopy> pendingExternalCopy;
     enum class Transition { none, normal, nested, parent } transition = Transition::none;
-    std::vector<Entry> entries, pending;
-    std::vector<BrowserRow> rows, pendingRows;
+    std::vector<Entry> pending;
+    std::vector<BrowserRow> pendingRows;
     bool pendingView = false;
     std::wstring viewDirectory, viewQuery;
     int viewSort = 0;
@@ -147,17 +171,14 @@ struct State {
     Phase previousPhase = Phase::idle;
     ProgressUnit previousUnit = ProgressUnit::unknown;
     double readRate{}, writeRate{}, workRate{};
-    std::wstring directory, query;
-    int sortColumn = 0;
-    bool descending = false, resetting = false, pendingReady = false;
-    Revision currentRevision{}, pendingRevision{};
-    std::wstring currentFormat, pendingFormat;
+    bool resetting = false, pendingReady = false;
+    Revision pendingRevision{};
+    std::wstring pendingFormat;
     std::wstring message = L"Open an archive or create a new one.";
     std::wstring error;
     Progress progress;
     std::jthread worker;
     std::mutex lock;
-    size_t pageStart = 0;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<IDWriteFactory> write;
@@ -316,7 +337,7 @@ void update_fonts(State& s) {
     };
     for (auto control : s.buttons)
         set(control, ui);
-    for (auto control : {s.up, s.search, s.previous, s.next, s.status})
+    for (auto control : {s.up, s.search, s.previous, s.next, s.status, s.tabBar})
         set(control, ui);
     set(s.address, s.config.appearance.mode == ap::Mono::latin ? mono : ui);
     set(s.metrics, mono);
@@ -377,6 +398,7 @@ void theme(State& s) {
     ListView_SetTextColor(s.list, s.fg());
     InvalidateRect(s.hwnd, nullptr, TRUE);
     InvalidateRect(s.list, nullptr, TRUE);
+    InvalidateRect(s.tabBar, nullptr, TRUE);
 }
 void layout(State& s) {
     RECT r{};
@@ -389,6 +411,9 @@ void layout(State& s) {
         MoveWindow(s.buttons[i], margin + (i % columns) * (buttonWidth + gap), s.px(86) + (i / columns) * s.px(42),
                    buttonWidth, s.px(34), TRUE);
     int navY = s.px(90) + ((6 / columns) + 1) * s.px(42);
+    TabCtrl_SetItemSize(s.tabBar, s.px(168), s.px(27));
+    MoveWindow(s.tabBar, margin, navY, usable, s.px(32), TRUE);
+    navY += s.px(38);
     int searchWidth = std::max(1, std::min(s.px(220), usable / 3)), upWidth = std::min(s.px(60), usable / 4);
     MoveWindow(s.up, margin, navY, upWidth, s.px(30), TRUE);
     MoveWindow(s.address, margin + upWidth + gap, navY, std::max(1, usable - upWidth - searchWidth - 2 * gap), s.px(30),
@@ -1037,18 +1062,21 @@ void controls(State& s) {
     EnableWindow(s.buttons[Cancel - Open], s.busy);
     EnableWindow(s.search, !s.busy && opened);
     EnableWindow(s.list, !s.busy);
+    EnableWindow(s.tabBar, !s.busy);
     EnableWindow(s.up, !s.busy && (!s.directory.empty() || !s.parents.empty()));
     EnableWindow(s.previous, !s.busy && s.pageStart > 0);
     EnableWindow(s.next, !s.busy && s.pageStart + pageSize < s.rows.size());
     if (s.menu) {
-        for (int id : {Open, Create, Appearance, HotkeySettings})
+        for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
-        for (int id : {Extract, Test, Refresh, CloseArchive, ExtractSelected, ExtractAll, SelectAll, CopyPaths,
+        for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll, CopyPaths,
                        Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && opened ? MF_ENABLED : MF_GRAYED));
         for (int id : {Add, Remove, Rename, NewFolder})
             EnableMenuItem(s.menu, id,
                            MF_BYCOMMAND | (!s.busy && opened && s.parents.empty() ? MF_ENABLED : MF_GRAYED));
+        for (int id : {NextTab, PreviousTab})
+            EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && s.tabs.size() > 1 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, PreviousPage, MF_BYCOMMAND | (!s.busy && s.pageStart > 0 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, NextPage,
                        MF_BYCOMMAND | (!s.busy && s.pageStart + pageSize < s.rows.size() ? MF_ENABLED : MF_GRAYED));
@@ -1059,6 +1087,97 @@ void controls(State& s) {
         EnableMenuItem(s.menu, Cancel, MF_BYCOMMAND | (s.busy ? MF_ENABLED : MF_GRAYED));
         DrawMenuBar(s.hwnd);
     }
+}
+std::wstring tab_title(const ArchiveView& view) {
+    if (view.current.empty())
+        return L"New tab";
+    auto name = view.current.filename().wstring();
+    if (!view.parents.empty())
+        name = view.parents.front().path.filename().wstring() + L" › " + name;
+    return name;
+}
+void sync_tabs(State& s) {
+    if (!s.tabBar)
+        return;
+    TabCtrl_DeleteAllItems(s.tabBar);
+    for (size_t i = 0; i < s.tabs.size(); ++i) {
+        auto title = tab_title(i == s.activeTab ? static_cast<const ArchiveView&>(s) : s.tabs[i]);
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = title.data();
+        TabCtrl_InsertItem(s.tabBar, static_cast<int>(i), &item);
+    }
+    TabCtrl_SetCurSel(s.tabBar, static_cast<int>(s.activeTab));
+    InvalidateRect(s.tabBar, nullptr, TRUE);
+}
+void restore_tab_view(State& s) {
+    KillTimer(s.hwnd, 2);
+    s.resetting = true;
+    SetWindowTextW(s.search, s.query.c_str());
+    s.resetting = false;
+    auto address = s.directory.empty() ? std::wstring(L"\\") : L"\\" + s.directory;
+    SetWindowTextW(s.address, address.c_str());
+    show_page(s);
+    if (s.current.empty())
+        SetWindowTextW(s.status, L"Open an archive or create a new one.");
+    else {
+        try {
+            check_revision(s.current, s.currentRevision);
+        } catch (...) {
+            SetWindowTextW(s.status, L"Archive changed on disk. Refresh before using this tab.");
+        }
+    }
+    sync_tabs(s);
+    controls(s);
+    InvalidateRect(s.hwnd, nullptr, FALSE);
+}
+void switch_tab(State& s, size_t index) {
+    if (s.busy || index >= s.tabs.size() || index == s.activeTab)
+        return;
+    s.tabs[s.activeTab] = std::move(static_cast<ArchiveView&>(s));
+    s.activeTab = index;
+    static_cast<ArchiveView&>(s) = std::move(s.tabs[index]);
+    s.tabs[index] = ArchiveView{};
+    restore_tab_view(s);
+}
+void append_tab(State& s) {
+    // Allocate the new slot before moving the active view, so allocation failure
+    // cannot discard its metadata or temporary files.
+    s.tabs.emplace_back();
+    s.tabs[s.activeTab] = std::move(static_cast<ArchiveView&>(s));
+    static_cast<ArchiveView&>(s) = ArchiveView{};
+    s.activeTab = s.tabs.size() - 1;
+}
+void new_tab(State& s) {
+    if (s.busy)
+        return;
+    append_tab(s);
+    restore_tab_view(s);
+}
+void close_tab(State& s) {
+    if (s.busy)
+        return;
+    static_cast<ArchiveView&>(s) = ArchiveView{};
+    if (s.tabs.size() > 1) {
+        s.tabs.erase(s.tabs.begin() + static_cast<std::ptrdiff_t>(s.activeTab));
+        s.activeTab = std::min(s.activeTab, s.tabs.size() - 1);
+        static_cast<ArchiveView&>(s) = std::move(s.tabs[s.activeTab]);
+        s.tabs[s.activeTab] = ArchiveView{};
+    }
+    restore_tab_view(s);
+}
+void reveal_archive(State& s) {
+    if (s.current.empty())
+        return;
+    const auto& path = s.parents.empty() ? s.current : s.parents.front().path;
+    PIDLIST_ABSOLUTE item = nullptr;
+    auto hr = SHParseDisplayName(fs::absolute(path).c_str(), nullptr, &item, 0, nullptr);
+    if (FAILED(hr) || !item)
+        throw std::runtime_error("Cannot locate archive in Explorer");
+    hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+    CoTaskMemFree(item);
+    if (FAILED(hr))
+        throw std::runtime_error("Cannot reveal archive in Explorer");
 }
 void load_pending(State& s, const fs::path& path, const ReadOptions& options = {},
                   const ParentArchive* parent = nullptr) {
@@ -1638,11 +1757,11 @@ bool dispatch_shortcut(State& s, const MSG& message) {
     if (id == Cancel && !s.busy)
         return false;
     if (focus == s.search || focus == s.address) {
-        if (hk::native_edit_key(chord))
+        if (id != NextTab && id != PreviousTab && hk::native_edit_key(chord))
             return false;
     }
-    if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
-        s.current.empty())
+    if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel && id != NewTab && id != CloseTab &&
+        id != NextTab && id != PreviousTab && s.current.empty())
         return false;
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
@@ -1665,6 +1784,17 @@ void command(State& s, int id) {
     }
     if (s.busy)
         return;
+    if (id == NewTab) { new_tab(s); return; }
+    if (id == CloseTab) { close_tab(s); return; }
+    if (id == NextTab || id == PreviousTab) {
+        if (s.tabs.size() > 1) {
+            const auto target = id == NextTab ? (s.activeTab + 1) % s.tabs.size()
+                                             : (s.activeTab + s.tabs.size() - 1) % s.tabs.size();
+            switch_tab(s, target);
+        }
+        return;
+    }
+    if (id == RevealArchive) { reveal_archive(s); return; }
     if (id == HotkeySettings) {
         ShortcutDialog data{s, s.config.hotkeys};
         DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.hwnd, shortcuts_dialog,
@@ -1716,22 +1846,7 @@ void command(State& s, int id) {
             open_parent(s);
             return;
         }
-        KillTimer(s.hwnd, 2);
-        s.current.clear();
-        s.currentFormat.clear();
-        s.entries.clear();
-        s.rows.clear();
-        s.directory.clear();
-        s.query.clear();
-        s.pageStart = 0;
-        s.resetting = true;
-        SetWindowTextW(s.search, L"");
-        s.resetting = false;
-        SetWindowTextW(s.address, L"\\");
-        show_page(s);
-        SetWindowTextW(s.status, L"Open an archive or create a new one.");
-        controls(s);
-        InvalidateRect(s.hwnd, nullptr, FALSE);
+        close_tab(s);
         return;
     }
     if (id == Refresh && !s.current.empty()) {
@@ -2018,8 +2133,11 @@ HMENU make_menu() {
     auto edit = CreatePopupMenu();
     auto view = CreatePopupMenu();
     AppendMenuW(file, MF_STRING, Open, L"&Open archive...\tCtrl+O");
+    AppendMenuW(file, MF_STRING, NewTab, L"New tab");
     AppendMenuW(file, MF_STRING, Create, L"&Create archive...\tCtrl+N");
     AppendMenuW(file, MF_STRING, CloseArchive, L"&Close archive\tCtrl+W");
+    AppendMenuW(file, MF_STRING, CloseTab, L"Close tab");
+    AppendMenuW(file, MF_STRING, RevealArchive, L"Show archive in Explorer");
     AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file, MF_STRING, Test, L"&Test archive");
     AppendMenuW(file, MF_STRING, Cancel, L"Cancel operation\tEsc");
@@ -2044,6 +2162,8 @@ HMENU make_menu() {
     AppendMenuW(edit, MF_STRING, Properties, L"Properties\tAlt+Enter");
     AppendMenuW(view, MF_STRING, Refresh, L"&Refresh\tF5");
     AppendMenuW(view, MF_STRING, Up, L"&Up\tBackspace");
+    AppendMenuW(view, MF_STRING, PreviousTab, L"Previous tab");
+    AppendMenuW(view, MF_STRING, NextTab, L"Next tab");
     AppendMenuW(view, MF_STRING, PreviousPage, L"Previous page");
     AppendMenuW(view, MF_STRING, NextPage, L"Next page");
     AppendMenuW(view, MF_SEPARATOR, 0, nullptr);
@@ -2212,6 +2332,10 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 CreateWindowW(L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open + i)), nullptr, nullptr);
         }
+        s->tabBar = CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE | TCS_OWNERDRAWFIXED,
+                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
+        if (!s->tabBar)
+            return -1;
         s->up = CreateWindowW(L"BUTTON", L"Up", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
                               reinterpret_cast<HMENU>(Up), nullptr, nullptr);
         s->address =
@@ -2258,6 +2382,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DragAcceptFiles(hwnd, TRUE);
         update_fonts(*s);
         theme(*s);
+        sync_tabs(*s);
         controls(*s);
         layout(*s);
         return 0;
@@ -2306,6 +2431,26 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_DRAWITEM: {
         auto* d = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if (d->CtlType == ODT_TAB && d->hwndItem == s->tabBar && d->itemID < s->tabs.size()) {
+            const bool selected = d->itemID == s->activeTab;
+            auto fill = selected ? (s->highContrast ? GetSysColor(COLOR_HIGHLIGHT)
+                                                    : s->dark ? RGB(53, 71, 95) : RGB(219, 233, 251)) : s->panel();
+            auto fg = selected && s->highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s->fg();
+            const auto text = tab_title(selected ? static_cast<const ArchiveView&>(*s) : s->tabs[d->itemID]);
+            auto brush = CreateSolidBrush(fill);
+            FillRect(d->hDC, &d->rcItem, brush);
+            DeleteObject(brush);
+            auto previous = SelectObject(d->hDC, s->uiFont ? reinterpret_cast<HGDIOBJ>(s->uiFont) : GetStockObject(DEFAULT_GUI_FONT));
+            SetBkMode(d->hDC, TRANSPARENT);
+            SetTextColor(d->hDC, fg);
+            RECT rect = d->rcItem;
+            InflateRect(&rect, -s->px(6), -2);
+            DrawTextW(d->hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(d->hDC, previous);
+            if (d->itemState & ODS_FOCUS)
+                DrawFocusRect(d->hDC, &rect);
+            return TRUE;
+        }
         if (d->CtlType == ODT_STATIC && (d->hwndItem == s->status || d->hwndItem == s->metrics)) {
             auto length = GetWindowTextLengthW(d->hwndItem);
             std::wstring text(length + 1, L'\0');
@@ -2407,6 +2552,21 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NOTIFY: {
         auto* h = reinterpret_cast<NMHDR*>(lp);
+        if (h->idFrom == TabStrip) {
+            if (h->code == TCN_SELCHANGING)
+                return s->busy ? TRUE : FALSE;
+            if (h->code == TCN_SELCHANGE) {
+                try {
+                    auto index = TabCtrl_GetCurSel(s->tabBar);
+                    if (index >= 0)
+                        switch_tab(*s, static_cast<size_t>(index));
+                } catch (const std::exception& e) {
+                    sync_tabs(*s);
+                    MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+                }
+                return 0;
+            }
+        }
         if (h->idFrom == Entries && h->code == NM_CUSTOMDRAW) {
             try {
                 return draw_list(*s, *reinterpret_cast<NMLVCUSTOMDRAW*>(lp));
@@ -2468,13 +2628,16 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         s->parents.pop_back();
                         s->nestedTemps.pop_back();
                     } else if (s->transition == State::Transition::normal) {
-                        s->parents.clear();
-                        s->nestedTemps.clear();
+                        // Open/create publishes a new tab only after the archive
+                        // has loaded successfully. Reuse the empty startup tab.
+                        if (!s->current.empty())
+                            append_tab(*s);
                     }
                     s->current = std::move(s->pendingPath);
                     s->currentRevision = s->pendingRevision;
                     s->currentFormat = std::move(s->pendingFormat);
                     s->entries = std::move(s->pending);
+                    sync_tabs(*s);
                 }
                 if (s->pendingView)
                     publish_view(*s);
@@ -2548,6 +2711,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 }
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    // Configure protection before loading the archive engine or opening user files.
+    (void)chaoszip::security::harden_process();
     if (!supported()) {
         MessageBoxW(nullptr, L"Windows 11 25H2 (build 26200) or newer is required.", L"chaos.zip", MB_ICONERROR);
         return 1;
@@ -2557,7 +2722,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     } catch (...) {
         return 1;
     }
-    INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
+    INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
     InitCommonControlsEx(&cc);
     State s;
     try {

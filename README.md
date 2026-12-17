@@ -190,7 +190,7 @@ if that directory is read-only, settings apply for the session with a warning.
 View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
 keys, clearing individual bindings, explicitly reassigning a conflicting chord,
 restoring defaults, and applying changes immediately. Menu labels follow the
-active bindings. The 26 commands use stable identifiers in the `[hotkeys]` section of
+active bindings. The 31 commands use stable identifiers in the `[hotkeys]` section of
 `chaoszip.ini` beside the executable. Text-editing shortcuts and IME
 input retain priority; list-only commands are active in the archive list.
 Windows-reserved shortcuts and global/background registration are not supported.
@@ -211,7 +211,8 @@ No persistent backup or separate per-feature config is created by normal saves.
 The independent [GUI screenshots workflow](.github/workflows/screenshots.yml)
 builds and runs the actual ARM64 application on Windows 11 25H2. It captures a
 synthetic ZIP fixture in light and dark mode, plus the Appearance and Keyboard
-shortcuts dialogs. Images are committed to [screenshots/](screenshots/) on main;
+shortcuts dialogs and a two-tab view. It also runs native ARM64 regression tests
+and checks tab creation, switching and closing via the actual GUI. Images are committed to [screenshots/](screenshots/) on main;
 no Actions Artifacts are used. Run manually via Actions → GUI screenshots, or
 on source/UI changes. A stale run does not overwrite newer source screenshots.
 Capture failures do not publish placeholder images. The runner must expose a
@@ -236,3 +237,22 @@ not published. These checks require additional full decode passes for encrypted
 updates. External writeback is explicit and applies to the last opened regular
 file from an unchanged top-level archive; it is not automatic monitoring or a
 persistent edit session. Nested and multi-volume edits remain unsupported.
+
+### Tabs and process protection
+
+Open or create another archive to add a tab; Ctrl+T creates an empty tab,
+Ctrl+Tab / Ctrl+Shift+Tab switch tabs, and Ctrl+Shift+W closes a tab (including
+its nested views). Ctrl+W returns from a nested archive or closes a top-level tab.
+Each tab owns its listing, current folder, search, sorting, page and nested temp
+files. The worker is shared: tab switches wait for the current operation to end
+or be cancelled. Reopen/refresh after external changes. File → Show archive in
+Explorer selects the top-level archive without registering associations.
+
+First-party binaries use stack cookies, CFG, DEP and high-entropy ASLR; x64
+executables are marked CET shadow-stack compatible. Startup requests compatible
+heap and DLL-search/ASLR mitigations and retains existing system policies.
+These are exploit mitigations, not DRM or a guarantee against privileged memory
+access. The upstream DLL is not rebuilt, and no policy explicitly bans debugging, accessibility tools,
+child processes or unsigned official DLLs. CI prints PE load-config
+metadata and runtime mitigation status; unsupported runtime policies are not a
+startup gate. Explorer drag-out and association registration remain follow-up.

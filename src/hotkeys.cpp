@@ -32,7 +32,12 @@ constexpr std::array<Command, count> catalog{
      {Action::appearance, "appearance", L"Appearance settings", {}},
      {Action::preferences, "preferences", L"Keyboard shortcuts", {}},
      {Action::exit_app, "exit_app", L"Exit application", {}},
-     {Action::write_back, "write_back", L"Write back last opened file", {}}}};
+     {Action::write_back, "write_back", L"Write back last opened file", {}},
+     {Action::new_tab, "new_tab", L"New tab", {'T', ctrl}},
+     {Action::close_tab, "close_tab", L"Close tab", {'W', ctrl | shift}},
+     {Action::next_tab, "next_tab", L"Next tab", {VK_TAB, ctrl}},
+     {Action::previous_tab, "previous_tab", L"Previous tab", {VK_TAB, ctrl | shift}},
+     {Action::reveal_archive, "reveal_archive", L"Show archive in Explorer", {}}}};
 constexpr size_t index(Action action) {
     return static_cast<size_t>(action);
 }
