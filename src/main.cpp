@@ -863,9 +863,8 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                             reinterpret_cast<LPARAM>(L"Default or e.g. LZMA2:d=16m"));
         SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
         const auto resources = system_resources();
-        auto hint =
-            std::format(L"System: {} available RAM / {} logical processors",
-                        display::size_text(resources.available_memory), resources.logical_processors);
+        auto hint = std::format(L"System: {} available RAM / {} logical processors",
+                                display::size_text(resources.available_memory), resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
         format_controls(dlg, *state);
         return TRUE;
@@ -1990,8 +1989,8 @@ void command(State& s, int id) {
             text += L"\n\nEntry: " + row.path;
             if (row.index) {
                 const auto& entry = s.entries[*row.index];
-                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size), display::size_detail(entry.packed),
-                                    entry.encrypted ? L"Yes" : L"No");
+                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size),
+                                    display::size_detail(entry.packed), entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
             } else
@@ -2326,8 +2325,8 @@ void update_progress(State& s) {
     SetWindowTextW(s.status, status.c_str());
     auto free = s.progress.free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read),
-                            display::rate_text(s.readRate), display::size_text(written), display::rate_text(s.writeRate));
+    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read), display::rate_text(s.readRate),
+                            display::size_text(written), display::rate_text(s.writeRate));
     if (free != Progress::unknown_space)
         info += L"  •  Free " + display::size_text(free);
     if (resources.total_memory)
