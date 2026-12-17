@@ -307,7 +307,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:
         if (!s->closing && !s->openRequests.empty() &&
             i18n::message_box(hwnd, i18n::text(i18n::Text::close_pending), L"chaos.zip",
-                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                              MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return 0;
         s->openRequests.clear();
         if (s->busy) {

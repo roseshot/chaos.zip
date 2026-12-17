@@ -86,7 +86,7 @@ void command(State& s, int id) {
         const bool enabled = s.settings.toggle_single_instance();
         CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
         i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::single_saved), i18n::text(i18n::Text::single_instance),
-                    MB_OK | MB_ICONINFORMATION);
+                          MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (id == NewTab) {
@@ -135,7 +135,7 @@ void command(State& s, int id) {
             throw i18n::Error(i18n::Text::err_entry_missing);
         auto question = i18n::format(i18n::Text::writeback_question, copy.entryPath, copy.disk.wstring());
         if (i18n::message_box(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::writeback_title),
-                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                              MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
         start(s, i18n::text(i18n::Text::updating_archive), [&s, copy = std::move(copy)] {
             check_revision(copy.archiveRevision);
@@ -308,10 +308,10 @@ void command(State& s, int id) {
             open_archive(s, std::move(chosen->path), std::move(chosen->format));
     }
     if (id == Create || (id == Add && !s.workspace.active().current.empty())) {
-        int choice =
-            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_folders),
-                        id == Create ? i18n::text(i18n::Text::create_archive) : i18n::text(i18n::Text::add_archive),
-                        MB_YESNOCANCEL | MB_ICONQUESTION);
+        int choice = i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::select_folders),
+                                       id == Create ? i18n::text(i18n::Text::create_archive)
+                                                    : i18n::text(i18n::Text::add_archive),
+                                       MB_YESNOCANCEL | MB_ICONQUESTION);
         if (choice == IDCANCEL)
             return;
         auto files = select_files(s.window.hwnd, true, choice == IDYES);
@@ -331,7 +331,7 @@ void command(State& s, int id) {
         }
         auto question = i18n::format(i18n::Text::remove_question, indices.size());
         if (i18n::message_box(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::remove_archive),
-                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+                              MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
         auto source = s.workspace.active().current;
         auto stamp = s.workspace.active().currentRevision;
@@ -355,7 +355,7 @@ void command(State& s, int id) {
         }
         if (id == Extract && !indices.empty()) {
             int scope = i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::extract_question),
-                                    i18n::text(i18n::Text::extract_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
+                                          i18n::text(i18n::Text::extract_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
             if (scope == IDCANCEL)
                 return;
             if (scope == IDNO)
@@ -374,7 +374,8 @@ void command(State& s, int id) {
         TASKDIALOGCONFIG config{};
         config.cbSize = sizeof(config);
         config.hwndParent = s.window.hwnd;
-        config.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION | (i18n::rtl() ? TDF_RTL_LAYOUT : 0));
+        config.dwFlags =
+            static_cast<TASKDIALOG_FLAGS>(TDF_ALLOW_DIALOG_CANCELLATION | (i18n::rtl() ? TDF_RTL_LAYOUT : 0));
         config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
         config.pszWindowTitle = L"chaos.zip";
         config.pszMainInstruction = i18n::text(i18n::Text::conflict_prompt);
@@ -409,8 +410,8 @@ void update_language_check(HMENU root, i18n::Preference preference) {
     if (view) {
         const auto language = GetSubMenu(view, GetMenuItemCount(view) - 1);
         if (language)
-            CheckMenuRadioItem(language, LanguageSystem, LanguageLast,
-                               LanguageSystem + static_cast<UINT>(preference), MF_BYCOMMAND);
+            CheckMenuRadioItem(language, LanguageSystem, LanguageLast, LanguageSystem + static_cast<UINT>(preference),
+                               MF_BYCOMMAND);
     }
 }
 HMENU make_menu() {
@@ -512,7 +513,8 @@ void context_menu(State& s, LPARAM lp) {
     add(CopyPaths, i18n::text(i18n::Text::copy_paths), !rows.empty());
     add(Properties, i18n::text(i18n::Text::properties));
     add(Refresh, i18n::text(i18n::Text::refresh));
-    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | (i18n::rtl() ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0), pt.x, pt.y, 0, s.window.hwnd, nullptr);
+    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | (i18n::rtl() ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0),
+                             pt.x, pt.y, 0, s.window.hwnd, nullptr);
     DestroyMenu(menu);
     if (id)
         SendMessageW(s.window.hwnd, WM_COMMAND, id, 0);

@@ -14,13 +14,16 @@ constexpr std::array catalog{
 #undef CZ_TEXT
 };
 static_assert(catalog.size() == static_cast<size_t>(Text::count));
-constexpr std::array locale_table{
-    Locale{Language::en_us, Preference::en_us, "en-US", L"en-US", L"English", MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), false},
-    Locale{Language::zh_hant, Preference::zh_hant, "zh-Hant", L"zh-TW", L"繁體中文", MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL), false},
-    Locale{Language::ja_jp, Preference::ja_jp, "ja-JP", L"ja-JP", L"日本語", MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), false},
-    Locale{Language::es_es, Preference::es_es, "es-ES", L"es-ES", L"Español", MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH_MODERN), false},
-    Locale{Language::ar_sa, Preference::ar_sa, "ar-SA", L"ar-SA", L"العربية", MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), true}
-};
+constexpr std::array locale_table{Locale{Language::en_us, Preference::en_us, "en-US", L"en-US", L"English",
+                                         MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), false},
+                                  Locale{Language::zh_hant, Preference::zh_hant, "zh-Hant", L"zh-TW", L"繁體中文",
+                                         MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL), false},
+                                  Locale{Language::ja_jp, Preference::ja_jp, "ja-JP", L"ja-JP", L"日本語",
+                                         MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), false},
+                                  Locale{Language::es_es, Preference::es_es, "es-ES", L"es-ES", L"Español",
+                                         MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH_MODERN), false},
+                                  Locale{Language::ar_sa, Preference::ar_sa, "ar-SA", L"ar-SA", L"العربية",
+                                         MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), true}};
 static_assert(locale_table.size() == static_cast<size_t>(Language::count));
 static_assert(locale_table.size() + 1 == static_cast<size_t>(Preference::count));
 static_assert(catalog[0].size() == locale_table.size());

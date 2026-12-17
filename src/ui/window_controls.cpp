@@ -26,17 +26,18 @@ void create_controls(State& s) {
                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open + i)), nullptr, nullptr);
     }
     s.window.tabBar =
-        CreateWindowExW(mirror, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE |
-                            (rtl ? 0 : TCS_OWNERDRAWFIXED), 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
+        CreateWindowExW(mirror, WC_TABCONTROLW, L"",
+                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE | (rtl ? 0 : TCS_OWNERDRAWFIXED), 0, 0, 0,
+                        0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
     s.window.up =
         CreateWindowW(L"BUTTON", i18n::text(i18n::Text::up), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0,
                       0, hwnd, reinterpret_cast<HMENU>(Up), nullptr, nullptr);
     s.window.address =
         CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"\\", WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL, 0, 0, 0,
                         0, hwnd, reinterpret_cast<HMENU>(Address), nullptr, nullptr);
-    s.window.search =
-        CreateWindowExW(WS_EX_CLIENTEDGE | (rtl ? WS_EX_RTLREADING : 0), L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (rtl ? ES_RIGHT : 0), 0, 0, 0, 0,
-                        hwnd, reinterpret_cast<HMENU>(Search), nullptr, nullptr);
+    s.window.search = CreateWindowExW(WS_EX_CLIENTEDGE | (rtl ? WS_EX_RTLREADING : 0), L"EDIT", L"",
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (rtl ? ES_RIGHT : 0), 0, 0,
+                                      0, 0, hwnd, reinterpret_cast<HMENU>(Search), nullptr, nullptr);
     SendMessageW(s.window.search, EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(i18n::text(i18n::Text::search_folder)));
     s.window.list = CreateWindowExW(mirror, WC_LISTVIEWW, L"",
@@ -55,8 +56,8 @@ void create_controls(State& s) {
     }
     s.window.status = CreateWindowW(L"STATIC", s.message.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0,
                                     hwnd, reinterpret_cast<HMENU>(Status), nullptr, nullptr);
-    s.window.meter = CreateWindowExW(mirror, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, hwnd, nullptr,
-                                   nullptr, nullptr);
+    s.window.meter = CreateWindowExW(mirror, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, hwnd,
+                                     nullptr, nullptr, nullptr);
     SendMessageW(s.window.meter, PBM_SETRANGE32, 0, 1000);
     s.window.metrics = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0, hwnd, nullptr,
                                      nullptr, nullptr);

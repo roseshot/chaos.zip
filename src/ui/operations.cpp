@@ -47,8 +47,9 @@ bool mark_internet_zone(const fs::path& path) {
 void open_entry(State& s, const BrowserRow& row, bool nested) {
     if (s.busy || row.directory || !row.index || *row.index >= s.workspace.active().entries.size())
         return;
-    if (!nested && i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::external_open_question),
-                               i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+    if (!nested &&
+        i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::external_open_question),
+                          i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
     auto relative = safe_relative(s.workspace.active().entries[*row.index].path);
     auto source = s.workspace.active().current;
@@ -104,12 +105,12 @@ void create_from(State& s, std::vector<fs::path> files) {
     auto conflict = Conflict::fail;
     if (fs::exists(dest)) {
         if (options->options.volume_bytes) {
-            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::unused_volume), i18n::text(i18n::Text::create_archive),
-                        MB_ICONINFORMATION);
+            i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::unused_volume),
+                              i18n::text(i18n::Text::create_archive), MB_ICONINFORMATION);
             return;
         }
-        if (i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::replace_archive), i18n::text(i18n::Text::create_archive),
-                        MB_YESNO | MB_ICONQUESTION) != IDYES)
+        if (i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::replace_archive),
+                              i18n::text(i18n::Text::create_archive), MB_YESNO | MB_ICONQUESTION) != IDYES)
             return;
         conflict = Conflict::replace;
     }
@@ -136,8 +137,8 @@ void create_from(State& s, std::vector<fs::path> files) {
 void add_from(State& s, std::vector<fs::path> files) {
     if (s.busy || s.workspace.active().current.empty() || files.empty() || !s.workspace.active().parents.empty())
         return;
-    int replace = i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::add_conflict), i18n::text(i18n::Text::add_archive),
-                              MB_YESNOCANCEL | MB_ICONQUESTION);
+    int replace = i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::add_conflict),
+                                    i18n::text(i18n::Text::add_archive), MB_YESNOCANCEL | MB_ICONQUESTION);
     if (replace == IDCANCEL)
         return;
     auto source = s.workspace.active().current;
@@ -169,8 +170,8 @@ void dropped(State& s, std::vector<fs::path> paths) {
         TASKDIALOGCONFIG cfg{};
         cfg.cbSize = sizeof(cfg);
         cfg.hwndParent = s.window.hwnd;
-    if (i18n::rtl())
-        cfg.dwFlags = TDF_RTL_LAYOUT;
+        if (i18n::rtl())
+            cfg.dwFlags = TDF_RTL_LAYOUT;
         cfg.pszWindowTitle = L"chaos.zip";
         cfg.pszMainInstruction = i18n::text(i18n::Text::drop_question);
         cfg.pButtons = buttons;

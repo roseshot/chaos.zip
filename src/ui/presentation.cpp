@@ -61,9 +61,11 @@ void update_fonts(State& s) {
                           DWRITE_FONT_WEIGHT weight) {
             target.Reset();
             s.render.write->CreateTextFormat(family.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                             DWRITE_FONT_STRETCH_NORMAL, size, i18n::locale_name(i18n::current()), target.GetAddressOf());
+                                             DWRITE_FONT_STRETCH_NORMAL, size, i18n::locale_name(i18n::current()),
+                                             target.GetAddressOf());
             if (target) {
-                target->SetReadingDirection(i18n::rtl() ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+                target->SetReadingDirection(i18n::rtl() ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
+                                                        : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
                 target->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
                 target->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             }
@@ -217,7 +219,9 @@ bool draw_control(State& s, const DRAWITEMSTRUCT& item) {
         SetTextColor(d->hDC, fg);
         RECT rect = d->rcItem;
         InflateRect(&rect, -s.render.px(6), -2);
-        DrawTextW(d->hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING | DT_RIGHT : 0) | DT_NOPREFIX);
+        DrawTextW(d->hDC, text.c_str(), -1, &rect,
+                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING | DT_RIGHT : 0) |
+                      DT_NOPREFIX);
         SelectObject(d->hDC, previous);
         if (d->itemState & ODS_FOCUS)
             DrawFocusRect(d->hDC, &rect);
@@ -236,7 +240,8 @@ bool draw_control(State& s, const DRAWITEMSTRUCT& item) {
             SetTextColor(d->hDC, s.render.fg());
             SetBkMode(d->hDC, TRANSPARENT);
             auto rect = d->rcItem;
-            DrawTextW(d->hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING | DT_RIGHT : 0));
+            DrawTextW(d->hDC, text.c_str(), -1, &rect,
+                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING | DT_RIGHT : 0));
         }
         return true;
     }
@@ -266,7 +271,8 @@ bool draw_control(State& s, const DRAWITEMSTRUCT& item) {
     GetWindowTextW(d->hwndItem, text, 64);
     auto oldFont = SelectObject(d->hDC, s.render.uiFont.get() ? reinterpret_cast<HGDIOBJ>(s.render.uiFont.get())
                                                               : GetStockObject(DEFAULT_GUI_FONT));
-    DrawTextW(d->hDC, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING : 0));
+    DrawTextW(d->hDC, text, -1, &r,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | (i18n::rtl() ? DT_RTLREADING : 0));
     SelectObject(d->hDC, oldFont);
     if (d->itemState & ODS_FOCUS) {
         InflateRect(&r, -3, -3);

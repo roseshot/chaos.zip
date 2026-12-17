@@ -226,7 +226,7 @@ void poll_job(State& state) {
                 bool marked = mark_internet_zone(s->result.pendingExternal);
                 if (marked ||
                     i18n::message_box(hwnd, i18n::text(i18n::Text::zone_warning), i18n::text(i18n::Text::open_entry),
-                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                                      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
                     SHELLEXECUTEINFOW launch{};
                     launch.cbSize = sizeof(launch);
                     launch.hwnd = hwnd;
@@ -240,7 +240,8 @@ void poll_job(State& state) {
                             s->workspace.active().externalCopy = std::move(s->result.pendingExternalCopy);
                         SetWindowTextW(s->window.status, message.c_str());
                     } else
-                        i18n::message_box(hwnd, i18n::text(i18n::Text::external_open_failed), L"chaos.zip", MB_ICONERROR);
+                        i18n::message_box(hwnd, i18n::text(i18n::Text::external_open_failed), L"chaos.zip",
+                                          MB_ICONERROR);
                 }
             }
             if (auto warnings = s->task.progress().metadata_warnings.load(); warnings) {

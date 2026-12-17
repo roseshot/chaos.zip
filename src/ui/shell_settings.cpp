@@ -95,8 +95,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             auto current = shell::registered();
             if (!current.executable.empty() && current.executable != dialog->state.executable &&
                 i18n::message_box(hwnd, i18n::text(i18n::Text::replace_registration),
-                            i18n::text(i18n::Text::shell_settings_title),
-                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                                  i18n::text(i18n::Text::shell_settings_title),
+                                  MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return TRUE;
             try {
                 shell::register_types(dialog->state.executable, selected, HKEY_CURRENT_USER,
@@ -112,8 +112,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         }
         case IDC_SHELL_REMOVE:
             if (i18n::message_box(hwnd, i18n::text(i18n::Text::remove_registration_question),
-                            i18n::text(i18n::Text::shell_settings_title),
-                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+                                  i18n::text(i18n::Text::shell_settings_title),
+                                  MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
                 try {
                     shell::unregister_types();
                 } catch (...) {
@@ -134,7 +134,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
     } catch (const std::exception& e) {
-        i18n::message_box(hwnd, i18n::error_text(e).c_str(), i18n::text(i18n::Text::shell_settings_title), MB_ICONERROR);
+        i18n::message_box(hwnd, i18n::error_text(e).c_str(), i18n::text(i18n::Text::shell_settings_title),
+                          MB_ICONERROR);
         if (message == WM_INITDIALOG)
             EndDialog(hwnd, IDCANCEL);
         return TRUE;
