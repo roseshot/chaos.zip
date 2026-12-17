@@ -1,5 +1,4 @@
 #pragma once
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +20,4 @@ struct Run {uint32_t start,length;Script script;};
 [[nodiscard]] bool valid(const Preferences&) noexcept;
 [[nodiscard]] std::wstring serialize(const Preferences&);
 [[nodiscard]] Preferences parse(std::wstring_view);
-[[nodiscard]] Preferences load(const std::filesystem::path&);
-void save(const std::filesystem::path&,const Preferences&);
 }

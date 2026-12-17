@@ -1,11 +1,8 @@
 #include "appearance.hpp"
 #include <Windows.h>
-#include <objbase.h>
 #include <algorithm>
 #include <climits>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <utility>
 namespace chaoszip::appearance {
@@ -74,29 +71,5 @@ Preferences parse(std::wstring_view text){
         if(end==text.npos)break;text.remove_prefix(end+1);
     }
     return valid(p)?p:Preferences{};
-}
-Preferences load(const std::filesystem::path& path){
-    std::ifstream file(path,std::ios::binary);
-    if(!file)return {};
-    std::string bytes(std::istreambuf_iterator<char>(file),{});
-    if(bytes.size()<2||bytes.size()%2||static_cast<unsigned char>(bytes[0])!=0xff||static_cast<unsigned char>(bytes[1])!=0xfe)return {};
-    std::wstring text;
-    for(size_t i=2;i<bytes.size();i+=2)text+=static_cast<wchar_t>(static_cast<unsigned char>(bytes[i])|(static_cast<unsigned>(static_cast<unsigned char>(bytes[i+1]))<<8));
-    return parse(text);
-}
-void save(const std::filesystem::path& path,const Preferences& p){
-    auto text=serialize(p);
-    GUID id{};if(FAILED(CoCreateGuid(&id)))throw std::runtime_error("Cannot name settings temporary file");
-    wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name settings temporary file");
-    auto temp=path.parent_path()/(std::wstring(L".chaoszip-settings-")+name+L".tmp");
-    struct Cleanup{std::filesystem::path path;~Cleanup(){DeleteFileW(path.c_str());}} cleanup{temp};
-    std::ofstream file(temp,std::ios::binary|std::ios::trunc);
-    if(!file)throw std::runtime_error("Cannot write portable appearance settings");
-    constexpr char bom[]={static_cast<char>(0xff),static_cast<char>(0xfe)};
-    file.write(bom,2);
-    for(auto c:text){const char pair[]={static_cast<char>(c&255),static_cast<char>((c>>8)&255)};file.write(pair,2);}
-    file.close();if(!file)throw std::runtime_error("Cannot save appearance settings");
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish appearance settings");
 }
 }

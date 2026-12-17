@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +35,4 @@ using Bindings=std::array<Chord,count>;
 [[nodiscard]] bool native_edit_key(Chord) noexcept;
 [[nodiscard]] std::string serialize(const Bindings&);
 [[nodiscard]] Bindings parse(std::string_view);
-[[nodiscard]] Bindings load(const std::filesystem::path&);
-void save(const std::filesystem::path&,const Bindings&);
 }

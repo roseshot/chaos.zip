@@ -44,3 +44,7 @@ Keyboard shortcuts batch: single command catalog, configurable foreground chords
 conflict reassignment, native text editing priority, dynamic menu labels, portable
 persistence and regression tests. Also fix the missing C++/WinRT Foundation
 header required by the text-scale event delegate in the appearance batch.
+
+Unify appearance and hotkey preferences under one portable UTF-8 INI and one
+shared persistence API. Migrate legacy files on first use, with conservative
+cleanup and tests for cross-section preservation and migration.

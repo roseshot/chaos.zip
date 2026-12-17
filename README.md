@@ -182,7 +182,7 @@ Apply changes without restarting. Follow Windows accessibility text-size changes
 choose System/Light/Dark, and configure 6–72 pt and 50–300% UI scale. Toolbar
 buttons wrap when needed; the list font controls row height. Extremely large sizes
 may require a larger window; native menus and system dialogs retain OS styling.
-Settings are saved beside the executable as UTF-16LE `chaoszip.appearance.ini`;
+Settings are stored in the unified UTF-8 `chaoszip.ini` beside the executable;
 if that directory is read-only, settings apply for the session with a warning.
 
 ### Keyboard shortcuts
@@ -190,8 +190,19 @@ if that directory is read-only, settings apply for the session with a warning.
 View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
 keys, clearing individual bindings, explicitly reassigning a conflicting chord,
 restoring defaults, and applying changes immediately. Menu labels follow the
-active bindings. The 25 commands use stable identifiers in
-`chaoszip.hotkeys.ini` beside the executable. Text-editing shortcuts and IME
+active bindings. The 25 commands use stable identifiers in the `[hotkeys]` section of
+`chaoszip.ini` beside the executable. Text-editing shortcuts and IME
 input retain priority; list-only commands are active in the archive list.
 Windows-reserved shortcuts and global/background registration are not supported.
 If the portable directory is read-only, changes apply for the current session.
+
+### Portable configuration
+
+One UTF-8 INI file, `chaoszip.ini`, stores `[appearance]` and `[hotkeys]`.
+Both settings dialogs save the entire in-memory configuration through a shared
+atomic file replacement path. Missing sections use defaults. On first launch
+without the unified file, the application imports legacy appearance (UTF-16LE)
+and hotkey files. It removes canonical legacy files only after publishing and
+verifying the unified file; altered, unreadable or unrecognized legacy content
+is retained and a warning is shown. An existing unified file takes precedence.
+No persistent backup or separate per-feature config is created by normal saves.

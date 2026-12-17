@@ -1,7 +1,6 @@
 #include "archive.hpp"
 #include "browser.hpp"
-#include "appearance.hpp"
-#include "hotkeys.hpp"
+#include "config.hpp"
 #include "dialogs.h"
 #include <Windows.h>
 #include <windowsx.h>
@@ -34,6 +33,7 @@ using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
 namespace ap=chaoszip::appearance;
 namespace hk=chaoszip::hotkeys;
+namespace cfg=chaoszip::config;
 namespace {
 enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested,Appearance,HotkeySettings,ActivateEntry};
 constexpr std::array<int,hk::count> shortcutCommands{
@@ -64,9 +64,9 @@ struct State {
     HMENU menu{};
     std::array<HWND,7> buttons{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false,highContrast=false;
-    ap::Preferences prefs;
-    fs::path prefsPath,hotkeysPath;
-    hk::Bindings hotkeys=hk::defaults();
+    cfg::Settings config;
+    fs::path configPath;
+    bool configWarning=false;
     double textScale=1.0,layoutScale=1.0;
     std::wstring uiFamily,listFamily,monoFamily,cjkFamily;
     HFONT uiFont{},listFont{},monoFont{};
@@ -174,22 +174,22 @@ D2D1_COLOR_F colorf(COLORREF color){return D2D1::ColorF(GetRValue(color)/255.f,G
 void update_fonts(State& s){
     if(!s.list)return;
     s.textScale=1.0;
-    if(s.prefs.follow_text_scale)try{s.textScale=winrt::Windows::UI::ViewManagement::UISettings().TextScaleFactor();}catch(...){}
+    if(s.config.appearance.follow_text_scale)try{s.textScale=winrt::Windows::UI::ViewManagement::UISettings().TextScaleFactor();}catch(...){}
     if(!std::isfinite(s.textScale)||s.textScale<=0)s.textScale=1;
-    s.layoutScale=s.prefs.scale/100.0*std::max(1.0,s.textScale*s.prefs.ui_pt/10.0);
-    s.uiFamily=resolved_font(s,s.prefs.ui,L"Segoe UI");
-    s.listFamily=resolved_font(s,s.prefs.list,s.uiFamily);
-    s.monoFamily=resolved_font(s,s.prefs.mono,L"Cascadia Mono",true);
-    s.cjkFamily=s.prefs.cjk.empty()?L"":resolved_font(s,s.prefs.cjk,s.listFamily);
+    s.layoutScale=s.config.appearance.scale/100.0*std::max(1.0,s.textScale*s.config.appearance.ui_pt/10.0);
+    s.uiFamily=resolved_font(s,s.config.appearance.ui,L"Segoe UI");
+    s.listFamily=resolved_font(s,s.config.appearance.list,s.uiFamily);
+    s.monoFamily=resolved_font(s,s.config.appearance.mono,L"Cascadia Mono",true);
+    s.cjkFamily=s.config.appearance.cjk.empty()?L"":resolved_font(s,s.config.appearance.cjk,s.listFamily);
     auto make=[&](const std::wstring& name,unsigned pt){
         return CreateFontW(-std::max(1,static_cast<int>(std::lround(s.font_dip(pt)*s.dpi/96.0))),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
             DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,name.c_str());
     };
-    auto ui=make(s.uiFamily,s.prefs.ui_pt),list=make(s.listFamily,std::max({s.prefs.list_pt,s.prefs.mono_pt,s.prefs.cjk_pt})),mono=make(s.monoFamily,s.prefs.mono_pt);
+    auto ui=make(s.uiFamily,s.config.appearance.ui_pt),list=make(s.listFamily,std::max({s.config.appearance.list_pt,s.config.appearance.mono_pt,s.config.appearance.cjk_pt})),mono=make(s.monoFamily,s.config.appearance.mono_pt);
     auto set=[&](HWND wnd,HFONT font){SendMessageW(wnd,WM_SETFONT,reinterpret_cast<WPARAM>(font?reinterpret_cast<HGDIOBJ>(font):GetStockObject(DEFAULT_GUI_FONT)),TRUE);};
     for(auto control:s.buttons)set(control,ui);
     for(auto control:{s.up,s.search,s.previous,s.next,s.status})set(control,ui);
-    set(s.address,s.prefs.mode==ap::Mono::latin?mono:ui);set(s.metrics,mono);set(s.list,list);
+    set(s.address,s.config.appearance.mode==ap::Mono::latin?mono:ui);set(s.metrics,mono);set(s.list,list);
     if(auto header=ListView_GetHeader(s.list))set(header,ui);
     if(s.uiFont)DeleteObject(s.uiFont);if(s.listFont)DeleteObject(s.listFont);if(s.monoFont)DeleteObject(s.monoFont);
     s.uiFont=ui;s.listFont=list;s.monoFont=mono;
@@ -199,10 +199,10 @@ void update_fonts(State& s){
             s.write->CreateTextFormat(family.c_str(),nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"",target.GetAddressOf());
             if(target){target->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);target->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);}
         };
-        format(s.title,s.uiFamily,s.font_dip(s.prefs.ui_pt)*1.9f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        format(s.subtitle,s.uiFamily,s.font_dip(s.prefs.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
-        format(s.listText,s.listFamily,s.font_dip(s.prefs.list_pt),DWRITE_FONT_WEIGHT_NORMAL);
-        format(s.metricText,s.uiFamily,s.font_dip(s.prefs.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
+        format(s.title,s.uiFamily,s.font_dip(s.config.appearance.ui_pt)*1.9f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        format(s.subtitle,s.uiFamily,s.font_dip(s.config.appearance.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
+        format(s.listText,s.listFamily,s.font_dip(s.config.appearance.list_pt),DWRITE_FONT_WEIGHT_NORMAL);
+        format(s.metricText,s.uiFamily,s.font_dip(s.config.appearance.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
     }
     s.dcTarget.Reset();
     InvalidateRect(s.list,nullptr,TRUE);
@@ -211,7 +211,7 @@ void theme(State& s){
     HIGHCONTRASTW hc{sizeof(hc)};SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0);
     try{auto color=winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Background);s.dark=color.R+color.G+color.B<384;}catch(...){s.dark=false;}
     s.highContrast=(hc.dwFlags&HCF_HIGHCONTRASTON)!=0;
-    if(s.prefs.theme!=ap::Theme::system)s.dark=s.prefs.theme==ap::Theme::dark;
+    if(s.config.appearance.theme!=ap::Theme::system)s.dark=s.config.appearance.theme==ap::Theme::dark;
     if(s.highContrast)s.dark=GetRValue(GetSysColor(COLOR_WINDOW))<128;
     BOOL dark=s.dark;DwmSetWindowAttribute(s.hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     DWM_WINDOW_CORNER_PREFERENCE corner=DWMWCP_ROUND;DwmSetWindowAttribute(s.hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
@@ -231,7 +231,7 @@ void layout(State& s){
     MoveWindow(s.address,margin+upWidth+gap,navY,std::max(1,usable-upWidth-searchWidth-2*gap),s.px(30),TRUE);
     MoveWindow(s.search,w-margin-searchWidth,navY,searchWidth,s.px(30),TRUE);
     int top=navY+s.px(42);
-    int metricHeight=std::max(s.px(24),static_cast<int>(std::ceil(s.font_dip(std::max({s.prefs.ui_pt,s.prefs.mono_pt,s.prefs.cjk_pt}))*s.dpi/96.0*1.45)));
+    int metricHeight=std::max(s.px(24),static_cast<int>(std::ceil(s.font_dip(std::max({s.config.appearance.ui_pt,s.config.appearance.mono_pt,s.config.appearance.cjk_pt}))*s.dpi/96.0*1.45)));
     int statusHeight=std::max(s.px(26),metricHeight);
     int statusY=std::max(0,h-statusHeight-s.px(9));
     int metricY=std::max(0,statusY-metricHeight-s.px(3));
@@ -258,20 +258,20 @@ ComPtr<IDWriteTextLayout> make_text(State& s,std::wstring_view text,IDWriteTextF
     }
     ComPtr<IDWriteTypography> typography;
     if(SUCCEEDED(s.write->CreateTypography(typography.GetAddressOf()))){
-        if(!s.prefs.ligatures){
+        if(!s.config.appearance.ligatures){
             for(auto tag:{DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES,DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES})
                 typography->AddFontFeature({tag,0});
         }
-        if(s.prefs.mode==ap::Mono::tabular)typography->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1});
+        if(s.config.appearance.mode==ap::Mono::tabular)typography->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1});
         layout->SetTypography(typography.Get(),{0,static_cast<UINT32>(text.size())});
     }
     if(mixed)for(auto run:ap::runs(text)){
         DWRITE_TEXT_RANGE range{run.start,run.length};
-        if(s.prefs.mode==ap::Mono::latin&&(run.script==ap::Script::digit||run.script==ap::Script::latin)){
-            layout->SetFontFamilyName(s.monoFamily.c_str(),range);layout->SetFontSize(s.font_dip(s.prefs.mono_pt),range);
+        if(s.config.appearance.mode==ap::Mono::latin&&(run.script==ap::Script::digit||run.script==ap::Script::latin)){
+            layout->SetFontFamilyName(s.monoFamily.c_str(),range);layout->SetFontSize(s.font_dip(s.config.appearance.mono_pt),range);
         }else if(run.script==ap::Script::cjk){
             if(!s.cjkFamily.empty())layout->SetFontFamilyName(s.cjkFamily.c_str(),range);
-            layout->SetFontSize(s.font_dip(s.prefs.cjk_pt),range);
+            layout->SetFontSize(s.font_dip(s.config.appearance.cjk_pt),range);
         }
     }
     return layout;
@@ -796,8 +796,8 @@ std::wstring display_time(uint64_t ticks){
 }
 bool apply_appearance(State& s,const ap::Preferences& p){
     if(!ap::valid(p))throw std::invalid_argument("Font sizes must be 6–72 pt; interface scale 50–300%");
-    s.prefs=p;update_fonts(s);theme(s);layout(s);
-    try{if(s.prefsPath.empty())return false;ap::save(s.prefsPath,p);return true;}
+    s.config.appearance=p;update_fonts(s);theme(s);layout(s);
+    try{if(s.configPath.empty())return false;cfg::save(s.configPath,s.config);return true;}
     catch(...){return false;}
 }
 void set_appearance_fields(HWND dlg,const ap::Preferences& p){
@@ -821,7 +821,7 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             }
             for(auto label:{L"System",L"Light",L"Dark"})SendDlgItemMessageW(dlg,IDC_THEME,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
             for(auto label:{L"Proportional",L"Tabular numerals",L"Latin + digits monospace"})SendDlgItemMessageW(dlg,IDC_MONO_MODE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-            set_appearance_fields(dlg,s->prefs);
+            set_appearance_fields(dlg,s->config.appearance);
         }catch(...){EndDialog(dlg,IDCANCEL);}
         return TRUE;
     }
@@ -849,7 +849,7 @@ std::wstring menu_label(const State& s,int id,std::wstring text){
     auto tab=text.find(L'\t');if(tab!=text.npos)text.resize(tab);
     auto command=std::ranges::find(shortcutCommands,id);
     if(command!=shortcutCommands.end()){
-        auto chord=s.hotkeys[static_cast<size_t>(command-shortcutCommands.begin())];
+        auto chord=s.config.hotkeys[static_cast<size_t>(command-shortcutCommands.begin())];
         if(chord.key)text+=L"\t"+hk::label(chord);
     }
     return text;
@@ -946,8 +946,8 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg,UINT message,WPARAM wp,LPARAM lp){
         if(id==IDOK||id==IDC_SHORTCUT_APPLY){
             try{
                 if(!hk::valid(data->draft))throw std::runtime_error("Invalid or duplicate keyboard shortcut");
-                auto& s=data->state;s.hotkeys=data->draft;update_shortcut_labels(s,s.menu);DrawMenuBar(s.hwnd);
-                try{if(s.hotkeysPath.empty())throw std::runtime_error("No portable configuration path");hk::save(s.hotkeysPath,s.hotkeys);}
+                auto& s=data->state;s.config.hotkeys=data->draft;update_shortcut_labels(s,s.menu);DrawMenuBar(s.hwnd);
+                try{if(s.configPath.empty())throw std::runtime_error("No portable configuration path");cfg::save(s.configPath,s.config);}
                 catch(...){MessageBoxW(dlg,L"Shortcuts applied for this session, but the portable configuration could not be saved.",L"Keyboard shortcuts",MB_ICONWARNING);}
                 if(id==IDOK)EndDialog(dlg,IDOK);
             }catch(const std::exception& e){MessageBoxW(dlg,wide(e.what()).c_str(),L"Keyboard shortcuts",MB_ICONERROR);}
@@ -961,7 +961,7 @@ bool dispatch_shortcut(State& s,const MSG& message){
     if(message.wParam>0xfe||win_key_held())return false;
     if(message.hwnd!=s.hwnd&&!IsChild(s.hwnd,message.hwnd))return false;
     hk::Chord chord{static_cast<uint16_t>(message.wParam),held_modifiers()};
-    auto action=hk::lookup(s.hotkeys,chord);if(!action)return false;
+    auto action=hk::lookup(s.config.hotkeys,chord);if(!action)return false;
     auto index=action_index(*action);auto id=shortcutCommands[index];
     auto focus=GetFocus();
     if(hk::commands()[index].list_only&&focus!=s.list)return false;
@@ -980,7 +980,7 @@ void command(State& s,int id){
     if(id==Cancel){s.progress.cancel=true;return;}
     if(id==ExitApp){SendMessageW(s.hwnd,WM_CLOSE,0,0);return;}
     if(s.busy)return;
-    if(id==HotkeySettings){ShortcutDialog data{s,s.hotkeys};DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_SHORTCUTS),s.hwnd,shortcuts_dialog,reinterpret_cast<LPARAM>(&data));return;}
+    if(id==HotkeySettings){ShortcutDialog data{s,s.config.hotkeys};DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_SHORTCUTS),s.hwnd,shortcuts_dialog,reinterpret_cast<LPARAM>(&data));return;}
     if(id==ActivateEntry){open_folder(s,ListView_GetNextItem(s.list,-1,LVNI_FOCUSED));return;}
     if(id==Appearance){DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APPEARANCE),s.hwnd,appearance_dialog,reinterpret_cast<LPARAM>(&s));return;}
     if(!s.parents.empty() && (id==Add||id==Remove||id==Rename||id==NewFolder))return;
@@ -1382,7 +1382,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
     State s;
-    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.prefsPath=fs::path(path).parent_path()/L"chaoszip.appearance.ini";s.hotkeysPath=s.prefsPath.parent_path()/L"chaoszip.hotkeys.ini";s.prefs=ap::load(s.prefsPath);s.hotkeys=hk::load(s.hotkeysPath);}}catch(...){}
+    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.configPath=fs::path(path).parent_path()/cfg::filename;auto loaded=cfg::load_or_migrate(s.configPath);s.config=std::move(loaded.settings);s.configWarning=loaded.migration_incomplete;}}catch(...){s.configWarning=true;}
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
@@ -1391,6 +1391,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     winrt::event_token textToken{};bool subscribed=false;
     try{settings=winrt::Windows::UI::ViewManagement::UISettings();textToken=settings.TextScaleFactorChanged([hwnd](auto const&,auto const&){PostMessageW(hwnd,textScaleChanged,0,0);});subscribed=true;}catch(...){}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);
+    if(s.configWarning)MessageBoxW(hwnd,L"Some existing settings could not be loaded or migrated completely. Original legacy files have been retained when necessary.",L"chaos.zip configuration",MB_ICONWARNING);
     int argc{};auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv){
         try{
             if(argc==2 && fs::is_regular_file(argv[1]))open_archive(s,argv[1]);

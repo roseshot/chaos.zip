@@ -1,7 +1,6 @@
 #include "archive.hpp"
 #include "browser.hpp"
-#include "appearance.hpp"
-#include "hotkeys.hpp"
+#include "config.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -99,10 +98,6 @@ int main(int argc,char** argv){
         require(!hk::valid(conflicting));
         require(hk::parse("open=78,1\n")==hk::defaults());
         require(hk::parse("open=999,1\n")==hk::defaults());
-        auto keyFile=fs::temp_directory_path()/(L"chaoszip-hotkeys-test-"+std::to_wstring(GetCurrentProcessId())+L".ini");
-        struct KeyCleanup{fs::path p;~KeyCleanup(){std::error_code ec;fs::remove(p,ec);}} keyCleanup{keyFile};
-        hk::save(keyFile,keys);require(hk::load(keyFile)==keys);
-        hk::save(keyFile,hk::defaults());require(hk::load(keyFile)==hk::defaults());
         namespace ap=chaoszip::appearance;
         auto prefs=ap::Preferences{};
         require(ap::valid(prefs));
@@ -119,10 +114,42 @@ int main(int argc,char** argv){
         require(ranges[2].script==ap::Script::cjk && ranges[2].length==2);
         require(ranges[3].script==ap::Script::latin && ranges[3].length==2);
         require(ranges[4].script==ap::Script::cjk && ranges[4].length==2);
-        auto config=fs::temp_directory_path()/(L"chaoszip-appearance-test-"+std::to_wstring(GetCurrentProcessId())+L".ini");
-        struct ConfigCleanup{fs::path p;~ConfigCleanup(){std::error_code ec;fs::remove(p,ec);}} configCleanup{config};
-        ap::save(config,prefs);require(ap::load(config)==prefs);
-        ap::save(config,ap::Preferences{});require(ap::load(config)==ap::Preferences{});
+        namespace cfg=chaoszip::config;
+        cfg::Settings settings{prefs,keys};
+        require(cfg::parse(cfg::serialize(settings))==settings);
+        require(cfg::parse("\xef\xbb\xbf"+cfg::serialize(settings))==settings);
+        require(cfg::parse(cfg::serialize(settings)+"\n[future]\nui=Other\nopen=78,1\n")==settings);
+        require(cfg::parse("[appearance]\nscale=0\n[hotkeys]\n"+hk::serialize(keys))==cfg::Settings{ap::Preferences{},keys});
+        auto configRoot=fs::temp_directory_path()/(L"chaoszip-config-test-"+std::to_wstring(GetCurrentProcessId()));
+        require(fs::create_directory(configRoot));
+        struct ConfigCleanup{fs::path p;~ConfigCleanup(){std::error_code ec;fs::remove_all(p,ec);}} configCleanup{configRoot};
+        auto config=configRoot/cfg::filename;
+        require(cfg::load_or_migrate(config).settings==cfg::Settings{} && !fs::exists(config));
+        cfg::save(config,settings);require(cfg::load(config)==settings);
+        settings.appearance.ui_pt=18;cfg::save(config,settings);
+        require(cfg::load(config).hotkeys==keys);
+        settings.hotkeys=hk::defaults();cfg::save(config,settings);
+        require(cfg::load(config).appearance.ui_pt==18);
+        require(std::distance(fs::directory_iterator(configRoot),fs::directory_iterator{})==1);
+        fs::remove(config);
+        auto legacyAppearance=configRoot/L"chaoszip.appearance.ini";
+        auto legacyHotkeys=configRoot/L"chaoszip.hotkeys.ini";
+        {
+            std::ofstream file(legacyAppearance,std::ios::binary);
+            file.put(static_cast<char>(0xff));file.put(static_cast<char>(0xfe));
+            for(wchar_t c:ap::serialize(prefs)){file.put(static_cast<char>(c&255));file.put(static_cast<char>((c>>8)&255));}
+        }
+        {std::ofstream file(legacyHotkeys,std::ios::binary);file<<hk::serialize(keys);}
+        auto migrated=cfg::load_or_migrate(config);
+        require(!migrated.migration_incomplete && migrated.settings==cfg::Settings{prefs,keys});
+        require(cfg::load(config)==migrated.settings && !fs::exists(legacyAppearance)&&!fs::exists(legacyHotkeys));
+        require(std::distance(fs::directory_iterator(configRoot),fs::directory_iterator{})==1);
+        // An existing unified configuration wins, and unknown legacy content is never deleted.
+        {std::ofstream file(legacyHotkeys,std::ios::binary);file<<"unknown_command=12,0\n";}
+        require(cfg::load_or_migrate(config).settings==migrated.settings && fs::exists(legacyHotkeys));
+        fs::remove(config);
+        auto partial=cfg::load_or_migrate(config);
+        require(partial.migration_incomplete && fs::exists(config) && fs::exists(legacyHotkeys));
         require(safe_relative(L"folder/a.txt")==fs::path(L"folder\\a.txt"));
         for(const auto* p:{L"..\\escape",L"C:\\escape",L"\\root",L"a//b",L"a:stream",L"aux.txt",L"dir\\COM1",L"trailing.",L"dot\\..",L"NUL .txt",L"COM\u00b9.txt"}){
             bool rejected=false;try{(void)safe_relative(p);}catch(...){rejected=true;}require(rejected);

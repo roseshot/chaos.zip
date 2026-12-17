@@ -1,10 +1,7 @@
 #include "hotkeys.hpp"
 #include <Windows.h>
-#include <objbase.h>
 #include <charconv>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
 namespace chaoszip::hotkeys {
@@ -149,23 +146,5 @@ Bindings parse(std::string_view text){
         text.remove_prefix(end+1);
     }
     return valid(result)?result:defaults();
-}
-Bindings load(const std::filesystem::path& path){
-    std::ifstream file(path,std::ios::binary);
-    if(!file)return defaults();
-    const std::string data(std::istreambuf_iterator<char>(file),{});
-    return parse(data);
-}
-void save(const std::filesystem::path& path,const Bindings& bindings){
-    auto data=serialize(bindings);
-    GUID id{};if(FAILED(CoCreateGuid(&id)))throw std::runtime_error("Cannot name shortcut configuration");
-    wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name shortcut configuration");
-    auto temp=path.parent_path()/(std::wstring(L".chaoszip-hotkeys-")+name+L".tmp");
-    struct Cleanup{std::filesystem::path path;~Cleanup(){DeleteFileW(path.c_str());}} cleanup{temp};
-    std::ofstream file(temp,std::ios::binary|std::ios::trunc);
-    file.write(data.data(),static_cast<std::streamsize>(data.size()));file.close();
-    if(!file)throw std::runtime_error("Cannot save shortcuts");
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish shortcuts");
 }
 }
