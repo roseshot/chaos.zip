@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(chaos_zip VERSION 0.1.0 LANGUAGES CXX RC)
-if(NOT WIN32 OR NOT MSVC)
-  message(FATAL_ERROR "chaos.zip requires Windows and MSVC.")
+if(NOT WIN32 OR NOT (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
+  message(FATAL_ERROR "chaos.zip requires Windows and an MSVC ABI-compatible toolchain.")
 endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,12 +9,14 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 add_compile_options(/W4 /permissive- /utf-8 /EHsc)
 include(FetchContent)
-set(SEVENZIP_SOURCE_DIR "" CACHE PATH "Optional local official 7-Zip 26.05 source tree")
+set(SEVENZIP_SOURCE_DIR "" CACHE PATH "Optional matching official 7-Zip source tree")
+set(SEVENZIP_SOURCE_URL "https://github.com/ip7z/7zip/releases/download/26.05/7z2605-src.tar.xz" CACHE STRING "Official source archive URL")
+set(SEVENZIP_SOURCE_SHA256 "0b6080b8c3e7a579161d2d495224c0e51c467576cb4c7048b0ab485ef44cc22e" CACHE STRING "SHA-256 of source archive")
 set(SEVENZIP_DLL "" CACHE FILEPATH "Matching architecture official 7z.dll")
 if(NOT SEVENZIP_SOURCE_DIR)
   FetchContent_Declare(sevenzip
-    URL https://github.com/ip7z/7zip/releases/download/26.05/7z2605-src.tar.xz
-    URL_HASH SHA256=0b6080b8c3e7a579161d2d495224c0e51c467576cb4c7048b0ab485ef44cc22e
+    URL "${SEVENZIP_SOURCE_URL}"
+    URL_HASH "SHA256=${SEVENZIP_SOURCE_SHA256}"
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_GetProperties(sevenzip)
   if(NOT sevenzip_POPULATED)

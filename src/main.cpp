@@ -19,9 +19,9 @@
 using Microsoft::WRL::ComPtr;
 using namespace chaos;
 namespace {
-enum {Open=100,Create,Extract,Test,Cancel,Entries,Status};
+enum {Open=100,Create,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage};
 struct State {
-    HWND hwnd{},list{},status{},buttons[5]{};
+    HWND hwnd{},list{},status{},buttons[5]{},previous{},next{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
     fs::path current,pendingPath;
     std::vector<Entry> entries,pending;
@@ -30,6 +30,7 @@ struct State {
     Progress progress;
     std::jthread worker;
     std::mutex lock;
+    size_t pageStart=0;
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<IDWriteFactory> write;
@@ -64,7 +65,9 @@ void layout(State& s){
     RECT r{};GetClientRect(s.hwnd,&r);int w=r.right,h=r.bottom,margin=s.px(20);
     for(int i=0;i<5;++i)MoveWindow(s.buttons[i],margin+i*s.px(106),s.px(86),s.px(98),s.px(34),TRUE);
     MoveWindow(s.list,margin,s.px(132),std::max(1,w-2*margin),std::max(1,h-s.px(176)),TRUE);
-    MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin),s.px(26),TRUE);
+    MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin-s.px(144)),s.px(26),TRUE);
+    MoveWindow(s.previous,w-margin-s.px(140),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
+    MoveWindow(s.next,w-margin-s.px(70),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
     ListView_SetColumnWidth(s.list,0,std::max(s.px(150),w-2*margin-s.px(230)));
     ListView_SetColumnWidth(s.list,1,s.px(125));ListView_SetColumnWidth(s.list,2,s.px(95));
     if(s.target)s.target->Resize(D2D1::SizeU(std::max(1,w),std::max(1,h)));
@@ -110,6 +113,18 @@ fs::path save_file(HWND hwnd){
     PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};
     fs::path result(p);CoTaskMemFree(p);return result;
 }
+// ListView uses signed indices. Page the display, not the archive engine.
+constexpr size_t pageSize=100000;
+void show_page(State& s){
+    size_t count=std::min(pageSize,s.entries.size()-s.pageStart);
+    ListView_SetItemCountEx(s.list,static_cast<int>(count),0);
+    ListView_SetItemState(s.list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+    if(count)ListView_EnsureVisible(s.list,0,FALSE);
+    EnableWindow(s.previous,s.pageStart>0);
+    EnableWindow(s.next,s.pageStart+count<s.entries.size());
+    auto text=std::to_wstring(count?s.pageStart+1:0)+L"–"+std::to_wstring(s.pageStart+count)+L" / "+std::to_wstring(s.entries.size())+L" items";
+    SetWindowTextW(s.status,text.c_str());InvalidateRect(s.list,nullptr,TRUE);
+}
 void controls(State& s){
     EnableWindow(s.buttons[0],!s.busy);EnableWindow(s.buttons[1],!s.busy);
     EnableWindow(s.buttons[2],!s.busy&&!s.current.empty());EnableWindow(s.buttons[3],!s.busy&&!s.current.empty());
@@ -132,18 +147,35 @@ void open_archive(State& s,fs::path path){
 }
 void command(State& s,int id){
     if(id==Cancel){s.progress.cancel=true;return;}
+    if(id==PreviousPage && s.pageStart>=pageSize){s.pageStart-=pageSize;show_page(s);return;}
+    if(id==NextPage && s.pageStart+pageSize<s.entries.size()){s.pageStart+=pageSize;show_page(s);return;}
     if(s.busy)return;
     if(id==Open){auto paths=select_files(s.hwnd,false);if(!paths.empty())open_archive(s,paths.front());}
     if(id==Create){
-        auto files=select_files(s.hwnd,true);if(files.empty())return;auto dest=save_file(s.hwnd);if(dest.empty())return;
-        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest)]{
-            chaos::create(dest,files,s.progress);auto data=chaos::list(dest,s.progress);s.pending=std::move(data);s.pendingPath=dest;
+        int choice=MessageBoxW(s.hwnd,L"Select folders? Choose No to select files.",L"Create archive",MB_YESNOCANCEL|MB_ICONQUESTION);
+        if(choice==IDCANCEL)return;
+        auto files=select_files(s.hwnd,true,choice==IDYES);if(files.empty())return;auto dest=save_file(s.hwnd);if(dest.empty())return;
+        auto conflict=Conflict::fail;
+        if(fs::exists(dest)){
+            if(MessageBoxW(s.hwnd,L"Replace the existing archive after creation succeeds?",L"Create archive",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
+            conflict=Conflict::replace;
+        }
+        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest),conflict]{
+            chaos::create(dest,files,s.progress,conflict);auto data=chaos::list(dest,s.progress);s.pending=std::move(data);s.pendingPath=dest;
         });
     }
     if(id==Extract && !s.current.empty()){
         auto dirs=select_files(s.hwnd,false,true);if(dirs.empty())return;
-        auto source=s.current;auto dest=dirs.front()/(source.stem().wstring()+L" - extracted");
-        start(s,L"Extracting",[&s,source,dest]{chaos::extract(source,dest,s.progress);});
+        auto source=s.current;auto dest=dirs.front();
+        const TASKDIALOG_BUTTON options[]={{201,L"Replace existing files"},{202,L"Skip existing files"},{203,L"Rename extracted files"}};
+        TASKDIALOGCONFIG config{};config.cbSize=sizeof(config);config.hwndParent=s.hwnd;
+        config.dwFlags=TDF_ALLOW_DIALOG_CANCELLATION;config.dwCommonButtons=TDCBF_CANCEL_BUTTON;
+        config.pszWindowTitle=L"chaos.zip";config.pszMainInstruction=L"Choose how to handle existing files";
+        config.pButtons=options;config.cButtons=3;config.nDefaultButton=202;
+        int choice=IDCANCEL;
+        if(FAILED(TaskDialogIndirect(&config,&choice,nullptr,nullptr)) || choice==IDCANCEL)return;
+        auto conflict=choice==201?Conflict::replace:choice==203?Conflict::rename:Conflict::skip;
+        start(s,L"Extracting",[&s,source,dest,conflict]{chaos::extract(source,dest,s.progress,conflict);});
     }
     if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaos::test(path,s.progress);});}
 }
@@ -167,6 +199,9 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const wchar_t* cols[]={L"Archive path",L"Size (bytes)",L"Type"};
         for(int i=0;i<3;++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
         s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
+        s->previous=CreateWindowW(L"BUTTON",L"Previous",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(PreviousPage),nullptr,nullptr);
+        s->next=CreateWindowW(L"BUTTON",L"Next",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(NextPage),nullptr,nullptr);
+        EnableWindow(s->previous,FALSE);EnableWindow(s->next,FALSE);
         for(auto c:s->buttons)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         SendMessageW(s->list,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         SendMessageW(s->status,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
@@ -193,8 +228,8 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         auto* h=reinterpret_cast<NMHDR*>(lp);
         if(h->idFrom==Entries && h->code==LVN_GETDISPINFOW){
             auto* d=reinterpret_cast<NMLVDISPINFOW*>(lp);auto i=d->item.iItem;
-            if((d->item.mask&LVIF_TEXT)&&i>=0&&static_cast<size_t>(i)<s->entries.size()){
-                auto& e=s->entries[i];auto text=d->item.iSubItem==0?e.path:d->item.iSubItem==1?(e.directory?L"":std::to_wstring(e.size)):(e.directory?L"Folder":L"File");
+            if((d->item.mask&LVIF_TEXT)&&i>=0&&s->pageStart+static_cast<size_t>(i)<s->entries.size()){
+                auto& e=s->entries[s->pageStart+static_cast<size_t>(i)];auto text=d->item.iSubItem==0?e.path:d->item.iSubItem==1?(e.directory?L"":std::to_wstring(e.size)):(e.directory?L"Folder":L"File");
                 if(d->item.pszText&&d->item.cchTextMax>0)lstrcpynW(d->item.pszText,text.c_str(),d->item.cchTextMax);
             }return 0;
         }break;}
@@ -205,8 +240,8 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             KillTimer(hwnd,1);if(s->worker.joinable())s->worker.join();s->busy=false;
             if(s->closing){DestroyWindow(hwnd);return 0;}
             if(s->error.empty()){
-                if(s->message==L"Reading archive" || s->message==L"Creating archive"){s->current=std::move(s->pendingPath);s->entries=std::move(s->pending);ListView_SetItemCountEx(s->list,static_cast<int>(s->entries.size()),LVSICF_NOSCROLL);InvalidateRect(s->list,nullptr,TRUE);}
-                SetWindowTextW(s->status,(L"Completed  •  "+std::to_wstring(s->entries.size())+L" items").c_str());
+                if(s->message==L"Reading archive" || s->message==L"Creating archive"){s->current=std::move(s->pendingPath);s->entries=std::move(s->pending);s->pageStart=0;show_page(*s);}
+                if(s->message!=L"Reading archive" && s->message!=L"Creating archive")SetWindowTextW(s->status,L"Completed");
             }else{SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);}
             controls(*s);InvalidateRect(hwnd,nullptr,FALSE);
         }else{

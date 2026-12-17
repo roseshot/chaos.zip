@@ -10,6 +10,8 @@
 #include <limits>
 #include <type_traits>
 #include <utility>
+#include <memory>
+#include <set>
 #include <stdexcept>
 
 namespace chaos {
@@ -152,7 +154,6 @@ struct Session {
     Session(const fs::path& path,Progress& progress){
         stream.Attach(new In(path)); UInt32 count{}; check(lib.count(&count),"Enumerate formats");
         ComPtr<IArchiveOpenCallback> cb;cb.Attach(new OpenCallback(progress));
-        UInt64 scan=1u<<20;
         for(UInt32 i=0;i<count && !progress.cancel;++i){
             Variant id;
             if(lib.property(i,NArchive::NHandlerPropID::kClassID,&id.v)!=S_OK ||
@@ -161,7 +162,7 @@ struct Session {
             ComPtr<IInArchive> candidate;
             if(lib.create(&cls,&IID_IInArchive,reinterpret_cast<void**>(candidate.GetAddressOf()))!=S_OK || !candidate)continue;
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
-            if(candidate->Open(stream.Get(),&scan,cb.Get())==S_OK){arc=std::move(candidate);return;}
+            if(candidate->Open(stream.Get(),nullptr,cb.Get())==S_OK){arc=std::move(candidate);return;}
             candidate->Close();
         }
         throw std::runtime_error(progress.cancel?"Cancelled":"Unsupported, encrypted-header or damaged archive");
@@ -177,16 +178,77 @@ void directory(const fs::path& p){
     if(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY) || (attr&FILE_ATTRIBUTE_REPARSE_POINT))
         throw std::runtime_error("Unsafe extraction directory");
 }
+// Check every existing ancestor. This is not a race-proof handle-relative sandbox.
+void directory_tree(const fs::path& path){
+    auto full=fs::absolute(path).lexically_normal();
+    auto p=full.root_path();
+    for(const auto& part:full.relative_path()){p/=part;directory(p);}
+}
+DWORD attributes(const fs::path& p){
+    auto attr=GetFileAttributesW(p.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES){
+        auto error=GetLastError();
+        if(error!=ERROR_FILE_NOT_FOUND && error!=ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("Cannot inspect output path");
+    }else if(attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)){
+        throw std::runtime_error("Unsafe output path");
+    }
+    return attr;
+}
+fs::path temporary_sibling(const fs::path& path){
+    GUID id{};check(CoCreateGuid(&id),"Create temporary name");
+    wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name temporary file");
+    return path.parent_path()/(std::wstring(L".chaos-")+name+L".tmp");
+}
+struct StagedFile {
+    fs::path temporary;
+    fs::path destination;
+    ComPtr<IOutStream> stream;
+    StagedFile(const fs::path& dest):temporary(temporary_sibling(dest)),destination(dest){
+        stream.Attach(new Out(temporary));
+    }
+    ~StagedFile(){stream.Reset();if(!temporary.empty())DeleteFileW(temporary.c_str());}
+    void commit(Conflict conflict){
+        stream.Reset();
+        auto attr=attributes(destination);
+        if(attr!=INVALID_FILE_ATTRIBUTES){
+            if(attr&FILE_ATTRIBUTE_DIRECTORY)throw std::runtime_error("Output conflicts with a directory");
+            if(conflict==Conflict::skip)return;
+            if(conflict==Conflict::fail)throw std::runtime_error("Output already exists");
+        }
+        if(conflict==Conflict::rename && attr!=INVALID_FILE_ATTRIBUTES){
+            auto original=destination;
+            uint64_t suffix=1;
+            for(;;){
+                destination=original.parent_path()/(original.stem().wstring()+L" ("+std::to_wstring(suffix++)+L")"+original.extension().wstring());
+                if(MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){
+                    temporary.clear();return;
+                }
+                auto error=GetLastError();
+                if(error!=ERROR_ALREADY_EXISTS && error!=ERROR_FILE_EXISTS)throw std::runtime_error("Cannot publish renamed output");
+            }
+        }
+        DWORD flags=MOVEFILE_WRITE_THROUGH;
+        if(conflict==Conflict::replace)flags|=MOVEFILE_REPLACE_EXISTING;
+        if(!MoveFileExW(temporary.c_str(),destination.c_str(),flags)){
+            auto err=GetLastError();
+            if(conflict==Conflict::skip && (err==ERROR_ALREADY_EXISTS || err==ERROR_FILE_EXISTS))return;
+            throw std::runtime_error("Cannot publish output file");
+        }
+        temporary.clear();
+    }
+};
 class Extract final:public Ref<Extract,IArchiveExtractCallback,&IID_IArchiveExtractCallback>{
     IInArchive& arc_;fs::path root_;Progress& p_;bool testing_;
-    ComPtr<ISequentialOutStream> active_;
+    Conflict conflict_;
+    std::unique_ptr<StagedFile> active_;
 public:
     bool error=false;
-    Extract(IInArchive& a,fs::path root,Progress& p,bool testing):arc_(a),root_(std::move(root)),p_(p),testing_(testing){}
+    Extract(IInArchive& a,fs::path root,Progress& p,bool testing,Conflict conflict):arc_(a),root_(std::move(root)),p_(p),testing_(testing),conflict_(conflict){}
     HRESULT STDMETHODCALLTYPE SetTotal(UInt64 n) noexcept override{return progress_total(p_,n);}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64* n) noexcept override{return progress_done(p_,n);}
     HRESULT STDMETHODCALLTYPE GetStream(UInt32 i,ISequentialOutStream** out,Int32 mode) noexcept override{
-        *out=nullptr;active_.Reset();if(p_.cancel)return E_ABORT;
+        *out=nullptr;active_.reset();if(p_.cancel)return E_ABORT;
         if(testing_ || mode!=NArchive::NExtract::NAskMode::kExtract)return S_OK;
         try{
             if(present(arc_,i,kpidSymLink)||present(arc_,i,kpidHardLink)||present(arc_,i,kpidNtReparse)||
@@ -198,15 +260,24 @@ public:
             for(const auto& component:rel.parent_path()){parent/=component;directory(parent);}
             auto dest=root_/rel;
             if(e.directory){directory(dest);return S_OK;}
-            active_.Attach(new Out(dest));*out=active_.Get();(*out)->AddRef();return S_OK;
+            auto attr=attributes(dest);
+            if(attr!=INVALID_FILE_ATTRIBUTES){
+                if(attr&FILE_ATTRIBUTE_DIRECTORY)return E_ACCESSDENIED;
+                if(conflict_==Conflict::skip)return S_OK;
+                if(conflict_==Conflict::fail)return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+            }
+            active_=std::make_unique<StagedFile>(dest);
+            *out=active_->stream.Get();(*out)->AddRef();return S_OK;
         }catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE PrepareOperation(Int32) noexcept override{return p_.cancel?E_ABORT:S_OK;}
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{
-        active_.Reset();if(result!=NArchive::NExtract::NOperationResult::kOK){error=true;return E_FAIL;}return S_OK;
+        if(result!=NArchive::NExtract::NOperationResult::kOK){active_.reset();error=true;return E_FAIL;}
+        try{if(active_){active_->commit(conflict_);active_.reset();}return S_OK;}
+        catch(...){active_.reset();error=true;return E_FAIL;}
     }
 };
-struct Input {fs::path disk;std::wstring name;uint64_t size;};
+struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;};
 class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback>{
     const std::vector<Input>& files_;Progress& p_;
 public:
@@ -221,23 +292,22 @@ public:
         if(i>=files_.size())return E_INVALIDARG;PropVariantInit(value);const auto& f=files_[i];
         switch(id){
         case kpidPath:value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
-        case kpidIsDir:value->vt=VT_BOOL;value->boolVal=VARIANT_FALSE;break;
+        case kpidIsDir:value->vt=VT_BOOL;value->boolVal=f.directory?VARIANT_TRUE:VARIANT_FALSE;break;
         case kpidSize:value->vt=VT_UI8;value->uhVal.QuadPart=f.size;break;
         default:break;
         }return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetStream(UInt32 i,ISequentialInStream** out) noexcept override{
         *out=nullptr;if(p_.cancel)return E_ABORT;if(i>=files_.size())return E_INVALIDARG;
+        if(files_[i].directory)return S_OK;
         try{*out=new In(files_[i].disk);return S_OK;}catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{return result==0?S_OK:E_FAIL;}
 };
-void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool testing){
+void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool testing,Conflict conflict){
     Session s(path,p);
-    if(!testing){
-        if(!CreateDirectoryW(root.c_str(),nullptr))throw std::runtime_error("Choose a new extraction directory");
-    }
-    auto* callback=new Extract(*s.arc.Get(),root,p,testing);
+    if(!testing)directory_tree(root);
+    auto* callback=new Extract(*s.arc.Get(),testing?root:fs::absolute(root).lexically_normal(),p,testing,conflict);
     ComPtr<IArchiveExtractCallback> cb;cb.Attach(callback);
     check(s.arc->Extract(nullptr,static_cast<UInt32>(-1),testing?1:0,cb.Get()),testing?"Test failed":"Extraction failed; partial output may remain");
     if(callback->error)throw std::runtime_error("Archive item failed");
@@ -245,30 +315,61 @@ void run_extract(const fs::path& path,const fs::path& root,Progress& p,bool test
 }
 std::vector<Entry> list(const fs::path& p,Progress& progress){
     Session s(p,progress);UInt32 n{};check(s.arc->GetNumberOfItems(&n),"Count items");
-    if(n>1000000)throw std::runtime_error("Archive exceeds the current one-million-item limit");
     std::vector<Entry> result;result.reserve(n);progress.total=n;
     for(UInt32 i=0;i<n;++i){if(progress.cancel)throw std::runtime_error("Cancelled");result.push_back(entry(*s.arc.Get(),i));progress.completed=i+1;}
     return result;
 }
-void extract(const fs::path& a,const fs::path& root,Progress& p){run_extract(a,root,p,false);}
-void test(const fs::path& a,Progress& p){run_extract(a,{},p,true);}
-void create(const fs::path& path,const std::vector<fs::path>& paths,Progress& progress){
-    if(paths.empty() || paths.size()>1000000)throw std::runtime_error("Select files");
+void extract(const fs::path& a,const fs::path& root,Progress& p,Conflict conflict){run_extract(a,root,p,false,conflict);}
+void test(const fs::path& a,Progress& p){run_extract(a,{},p,true,Conflict::fail);}
+void create(const fs::path& path,const std::vector<fs::path>& paths,Progress& progress,Conflict conflict){
+    if(paths.empty())throw std::runtime_error("Select files or folders");
+    auto dest=fs::absolute(path).lexically_normal();
+    auto destAttr=attributes(dest);
+    if(destAttr!=INVALID_FILE_ATTRIBUTES){
+        if(destAttr&FILE_ATTRIBUTE_DIRECTORY)throw std::runtime_error("Archive output is a directory");
+        if(conflict==Conflict::skip)return;
+        if(conflict==Conflict::fail)throw std::runtime_error("Archive already exists");
+    }
     std::vector<Input> files;
-    for(const auto& p:paths){
-        auto name=safe_relative(p.filename().wstring()).wstring();
-        for(const auto& f:files)if(CompareStringOrdinal(f.name.c_str(),-1,name.c_str(),-1,TRUE)==CSTR_EQUAL)
-            throw std::runtime_error("Duplicate file names");
-        DWORD attr=GetFileAttributesW(p.c_str());
-        if(attr==INVALID_FILE_ATTRIBUTES || (attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))throw std::runtime_error("Select regular files only");
-        files.push_back({p,std::move(name),fs::file_size(p)});
+    struct Less {
+        bool operator()(const std::wstring& a,const std::wstring& b)const{
+            return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
+        }
+    };
+    std::set<std::wstring,Less> names;
+    auto add=[&](const fs::path& p,const fs::path& relative){
+        if(progress.cancel)throw std::runtime_error("Cancelled");
+        auto name=safe_relative(relative.wstring()).wstring();
+        auto attr=attributes(p);
+        if(attr==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Input no longer exists");
+        if(CompareStringOrdinal(fs::absolute(p).lexically_normal().c_str(),-1,dest.c_str(),-1,TRUE)==CSTR_EQUAL)
+            throw std::runtime_error("Cannot include the output archive in itself");
+        if(!names.insert(name).second)throw std::runtime_error("Duplicate archive path");
+        if(files.size()==(std::numeric_limits<UInt32>::max)())throw std::runtime_error("7-Zip item index capacity exceeded");
+        bool dir=(attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
+        files.push_back({p,std::move(name),dir?0:fs::file_size(p),dir});
+        return dir;
+    };
+    for(const auto& selected:paths){
+        auto p=fs::absolute(selected).lexically_normal();
+        auto root=p.filename();
+        if(root.empty())root=p.parent_path().filename();
+        if(root.empty())throw std::runtime_error("Select a named folder rather than a volume root");
+        if(add(p,root)){
+            for(const auto& item:fs::recursive_directory_iterator(p)){
+                auto relative=root/item.path().lexically_relative(p);
+                add(item.path(),relative);
+            }
+        }
     }
     const GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
     Library lib;ComPtr<IOutArchive> arc;
     check(lib.create(&cls,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create 7z writer");
     ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(files,progress));
-    ComPtr<IOutStream> out;out.Attach(new Out(path));
-    try{check(arc->UpdateItems(out.Get(),static_cast<UInt32>(files.size()),cb.Get()),"Create archive");}
-    catch(...){out.Reset();arc.Reset();DeleteFileW(path.c_str());throw;}
+    StagedFile out(dest);
+    check(arc->UpdateItems(out.stream.Get(),static_cast<UInt32>(files.size()),cb.Get()),"Create archive");
+    arc.Reset();
+    if(progress.cancel)throw std::runtime_error("Cancelled");
+    out.commit(conflict);
 }
 }

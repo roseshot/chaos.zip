@@ -22,7 +22,22 @@ int main(int argc,char** argv){
             auto entries=list(arc,p);require(entries.size()==1 && entries[0].path==L"hello.txt" && entries[0].size==11);
             test(arc,p);extract(arc,out,p);std::ifstream f(out/L"hello.txt",std::ios::binary);
             std::string result((std::istreambuf_iterator<char>(f)),{});require(result=="hello chaos");
+            f.close();
             bool refused=false;try{extract(arc,out,p);}catch(...){refused=true;}require(refused);
+            {std::ofstream old(out/L"hello.txt",std::ios::binary|std::ios::trunc);old<<"existing";}
+            extract(arc,out,p,Conflict::skip);
+            {std::ifstream old(out/L"hello.txt",std::ios::binary);std::string content((std::istreambuf_iterator<char>(old)),{});require(content=="existing");}
+            extract(arc,out,p,Conflict::rename);
+            require(fs::exists(out/L"hello (1).txt"));
+            extract(arc,out,p,Conflict::replace);
+            {std::ifstream replaced(out/L"hello.txt",std::ios::binary);std::string content((std::istreambuf_iterator<char>(replaced)),{});require(content=="hello chaos");}
+            auto folder=root/L"folder";fs::create_directories(folder/L"empty");
+            {std::ofstream child(folder/L"child.txt");child<<"child";}
+            create(arc,{folder},p,Conflict::replace);
+            auto tree=list(arc,p);require(tree.size()==3);
+            auto treeOut=root/L"tree";
+            extract(arc,treeOut,p);
+            require(fs::is_directory(treeOut/L"folder"/L"empty") && fs::exists(treeOut/L"folder"/L"child.txt"));
         }
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -2,7 +2,7 @@
 
 A native Windows 11 archive manager using the official 7-Zip engine directly.
 Initial implementation: open and browse archives, create 7z archives from selected
-regular files, extract into a new directory, test integrity, and cancel background
+files or folders, extract into a user-selected directory, test integrity, and cancel background
 operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime.
 
 ## Build
@@ -10,7 +10,8 @@ operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime
 Target Windows 11 25H2 (build 26200) or newer, x64 or ARM64. Use Visual Studio
 with Desktop development with C++, a current Windows SDK, CMake 3.25+ and Git.
 The build fetches SHA-256-pinned official 7-Zip 26.05 source headers unless
-SEVENZIP_SOURCE_DIR is supplied. Obtain the corresponding official 7z.dll for
+SEVENZIP_SOURCE_DIR is supplied. Override SEVENZIP_SOURCE_URL and
+SEVENZIP_SOURCE_SHA256 together for another matching official release. Obtain the corresponding official 7z.dll for
 the target architecture from https://github.com/ip7z/7zip/releases/tag/26.05.
 
     cmake -S . -B build -A x64 -DSEVENZIP_DLL=C:/path/to/7z.dll
@@ -34,17 +35,24 @@ search. The source and DLL must be from the same official release.
 
 This is an initial implementation, not a production-hardened archiver. It
 does not yet support password prompts, encrypted headers, multi-volume archives,
-recursive folder creation, in-place archive updates, configurable compression,
+in-place archive updates, configurable compression,
 archive hierarchy navigation, shell registration, or file metadata restoration.
 The UI uses a flat virtual list and native controls; full Fluent styling,
 high-contrast fidelity and visible client-area Mica require further work.
 
+No arbitrary archive item-count or format detection scan limit is imposed.
+The engine controls format detection; the virtual ListView pages large lists
+without limiting archive contents. Item indices remain bounded by the official
+7-Zip ABI and available memory.
+
 Extraction refuses absolute/traversal/device/ADS paths, links reported by the
-engine, reparse directories and overwrites. It creates a new output directory;
-partial extraction may remain after errors or cancellation. It does not yet
-implement decompression quotas or race-proof handle-relative extraction, so
-do not use it on untrusted archives in hostile writable directories. Creation
-never overwrites an existing file. Cancellation is cooperative.
+engine, and reparse points. Those features need dedicated safe implementations.
+Existing directories are supported; the user chooses replace, skip, or rename for
+conflicts. Creation supports recursive folders and explicit archive replacement.
+Regular file output is staged beside its destination and published after success;
+previously completed files may remain after a later error or cancellation.
+No arbitrary decompression quota is imposed. Extraction is not race-proof
+against hostile concurrent filesystem mutation. Cancellation is cooperative.
 
 ## Distribution
 

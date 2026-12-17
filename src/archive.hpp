@@ -17,8 +17,9 @@ struct Progress {
     std::atomic<bool> cancel{};
 };
 std::vector<Entry> list(const fs::path&, Progress&);
-void extract(const fs::path& archive, const fs::path& newDirectory, Progress&);
+enum class Conflict { fail, skip, replace, rename };
+void extract(const fs::path& archive, const fs::path& directory, Progress&, Conflict = Conflict::fail);
 void test(const fs::path&, Progress&);
-void create(const fs::path& archive, const std::vector<fs::path>& files, Progress&);
+void create(const fs::path& archive, const std::vector<fs::path>& files, Progress&, Conflict = Conflict::fail);
 fs::path safe_relative(std::wstring name);
 }
