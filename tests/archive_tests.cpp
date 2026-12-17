@@ -1,5 +1,6 @@
 #include "archive.hpp"
 #include "browser.hpp"
+#include "appearance.hpp"
 #include <Windows.h>
 #include <winioctl.h>
 #include <cstring>
@@ -80,6 +81,26 @@ void large_files(){
 }
 int main(int argc,char** argv){
     try{
+        namespace ap=chaoszip::appearance;
+        auto prefs=ap::Preferences{};
+        require(ap::valid(prefs));
+        prefs.ui=L"Microsoft YaHei UI";prefs.list=L"Segoe UI";prefs.mono=L"Consolas";prefs.cjk=L"微软雅黑";
+        prefs.ui_pt=12;prefs.list_pt=13;prefs.mono_pt=14;prefs.cjk_pt=15;prefs.scale=125;
+        prefs.theme=ap::Theme::dark;prefs.mode=ap::Mono::tabular;prefs.follow_text_scale=false;prefs.ligatures=true;
+        require(ap::parse(ap::serialize(prefs))==prefs);
+        require(ap::parse(L"scale=0\n")==ap::Preferences{});
+        require(ap::parse(L"future=value\n")==ap::Preferences{});
+        auto ranges=ap::runs(L"A1中文e\u0301\U00020000.txt");
+        require(ranges.size()==7);
+        require(ranges[0].script==ap::Script::latin && ranges[0].length==1);
+        require(ranges[1].script==ap::Script::digit && ranges[1].start==1);
+        require(ranges[2].script==ap::Script::cjk && ranges[2].length==2);
+        require(ranges[3].script==ap::Script::latin && ranges[3].length==2);
+        require(ranges[4].script==ap::Script::cjk && ranges[4].length==2);
+        auto config=fs::temp_directory_path()/(L"chaoszip-appearance-test-"+std::to_wstring(GetCurrentProcessId())+L".ini");
+        struct ConfigCleanup{fs::path p;~ConfigCleanup(){std::error_code ec;fs::remove(p,ec);}} configCleanup{config};
+        ap::save(config,prefs);require(ap::load(config)==prefs);
+        ap::save(config,ap::Preferences{});require(ap::load(config)==ap::Preferences{});
         require(safe_relative(L"folder/a.txt")==fs::path(L"folder\\a.txt"));
         for(const auto* p:{L"..\\escape",L"C:\\escape",L"\\root",L"a//b",L"a:stream",L"aux.txt",L"dir\\COM1",L"trailing.",L"dot\\..",L"NUL .txt",L"COM\u00b9.txt"}){
             bool rejected=false;try{(void)safe_relative(p);}catch(...){rejected=true;}require(rejected);

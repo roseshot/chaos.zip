@@ -34,3 +34,8 @@ parent navigation, timestamp and ordinary attribute preservation, regression tes
 Basic archive batch: generic numbered volume creation, upstream seekable split
 reading, method strings and solid mode, roundtrip and conflict tests. Updating
 existing split sets and encrypted archives, and Explorer drag-out remain open.
+
+Appearance batch: installed fonts, independent point sizes, Latin/digit/CJK runs,
+OpenType features, DPI/text-scale changes, theme preference, portable persistence
+and parser/Unicode/configuration tests. Full native-dialog styling and visual
+regression coverage remain follow-up work.

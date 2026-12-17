@@ -166,3 +166,21 @@ external-change check currently covers the first part, not every sibling volume.
 7z and ZIP accept optional upstream method strings (e.g. `LZMA2:d=16m` or
 `Deflate`); 7z also exposes solid mode. Blank keeps engine defaults. The engine
 validates codec options; this is not a separate codec or method whitelist.
+
+### Appearance and fonts
+
+View → Appearance configures interface, file-list, monospace and optional CJK
+font families and independent point sizes. Font enumeration comes from the Windows
+DirectWrite system collection; the monospace picker uses IsMonospacedFont.
+Default UI: Segoe UI Variable (fallback Segoe UI); default monospace: Cascadia Mono
+(fallback Consolas). No font files are distributed. The list, archive subtitle and
+status/metrics use DirectWrite text layouts with Latin/digit ranges and CJK fallback.
+Modes: proportional, OpenType tabular numerals (`tnum`, when the font supports it),
+and Latin/digits monospace. The ligature switch controls standard, contextual and
+discretionary ligatures and contextual alternates in these DirectWrite layouts.
+Apply changes without restarting. Follow Windows accessibility text-size changes,
+choose System/Light/Dark, and configure 6–72 pt and 50–300% UI scale. Toolbar
+buttons wrap when needed; the list font controls row height. Extremely large sizes
+may require a larger window; native menus and system dialogs retain OS styling.
+Settings are saved beside the executable as UTF-16LE `chaoszip.appearance.ini`;
+if that directory is read-only, settings apply for the session with a warning.

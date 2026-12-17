@@ -1,5 +1,6 @@
 #include "archive.hpp"
 #include "browser.hpp"
+#include "appearance.hpp"
 #include "dialogs.h"
 #include <Windows.h>
 #include <windowsx.h>
@@ -7,7 +8,7 @@
 #include <CommCtrl.h>
 #include <dwmapi.h>
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_1.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -25,11 +26,13 @@
 #include <chrono>
 #include <limits>
 #include <cmath>
+#include <cwchar>
 
 using Microsoft::WRL::ComPtr;
 using namespace chaoszip;
+namespace ap=chaoszip::appearance;
 namespace {
-enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested};
+enum {Open=100,Create,Add,Remove,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage,Up,Address,Search,Refresh,CloseArchive,Rename,NewFolder,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,ExitApp,OpenEntry,OpenNested,Appearance};
 struct Revision {
     uintmax_t size{};
     fs::file_time_type modified{};
@@ -51,7 +54,13 @@ struct State {
     HWND hwnd{},list{},status{},previous{},next{},up{},address{},search{},meter{},metrics{};
     HMENU menu{};
     std::array<HWND,7> buttons{};
-    UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
+    UINT dpi=96;bool dark=false,busy=false,done=false,closing=false,highContrast=false;
+    ap::Preferences prefs;
+    fs::path prefsPath;
+    double textScale=1.0,layoutScale=1.0;
+    std::wstring uiFamily,listFamily,monoFamily,cjkFamily;
+    HFONT uiFont{},listFont{},monoFont{};
+    ~State(){if(uiFont)DeleteObject(uiFont);if(listFont)DeleteObject(listFont);if(monoFont)DeleteObject(monoFont);}
     fs::path current,pendingPath;
     std::vector<ParentArchive> parents;
     std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
@@ -81,11 +90,14 @@ struct State {
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<IDWriteFactory> write;
-    ComPtr<IDWriteTextFormat> title,subtitle;
-    int px(int n)const{return MulDiv(n,dpi,96);}
-    COLORREF fg()const{return dark?RGB(238,238,238):RGB(28,28,28);}
-    COLORREF bg()const{return dark?RGB(32,32,32):RGB(243,243,243);}
-    COLORREF panel()const{return dark?RGB(40,40,40):RGB(255,255,255);}
+    ComPtr<IDWriteTextFormat> title,subtitle,listText,metricText;
+    ComPtr<ID2D1DCRenderTarget> dcTarget;
+    int px(int n)const{return static_cast<int>(std::lround(n*layoutScale*dpi/96.0));}
+    float dip(double n)const{return static_cast<float>(n*layoutScale);}
+    float font_dip(unsigned pt)const{return static_cast<float>(pt*(96.0/72.0)*textScale*prefs.scale/100.0);}
+    COLORREF fg()const{return highContrast?GetSysColor(COLOR_WINDOWTEXT):dark?RGB(238,238,238):RGB(28,28,28);}
+    COLORREF bg()const{return highContrast?GetSysColor(COLOR_WINDOW):dark?RGB(32,32,32):RGB(243,243,243);}
+    COLORREF panel()const{return highContrast?GetSysColor(COLOR_WINDOW):dark?RGB(40,40,40):RGB(255,255,255);}
 };
 std::wstring wide(const char* s){
     int n=MultiByteToWideChar(CP_UTF8,0,s,-1,nullptr,0);
@@ -98,34 +110,215 @@ bool supported(){
     RTL_OSVERSIONINFOW v{};v.dwOSVersionInfoSize=sizeof(v);
     return fn && fn(&v)==0 && v.dwMajorVersion>=10 && v.dwBuildNumber>=26200;
 }
+struct InstalledFonts {
+    std::vector<std::wstring> all,mono;
+};
+std::wstring family_name(IDWriteFontFamily& family){
+    ComPtr<IDWriteLocalizedStrings> names;if(FAILED(family.GetFamilyNames(names.GetAddressOf()))||!names)return {};
+    UINT32 index=0;BOOL found=FALSE;
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+    if(GetUserDefaultLocaleName(locale,LOCALE_NAME_MAX_LENGTH))names->FindLocaleName(locale,&index,&found);
+    if(!found)names->FindLocaleName(L"en-us",&index,&found);
+    if(!found)index=0;
+    UINT32 length{};if(FAILED(names->GetStringLength(index,&length)))return {};
+    std::wstring name(length+1,L'\0');
+    if(FAILED(names->GetString(index,name.data(),length+1)))return {};
+    name.resize(length);return name;
+}
+InstalledFonts installed_fonts(State& s){
+    InstalledFonts result;if(!s.write)return result;
+    ComPtr<IDWriteFontCollection> collection;
+    if(FAILED(s.write->GetSystemFontCollection(collection.GetAddressOf(),TRUE)))return result;
+    for(UINT32 i=0;i<collection->GetFontFamilyCount();++i){
+        ComPtr<IDWriteFontFamily> family;
+        if(FAILED(collection->GetFontFamily(i,family.GetAddressOf())))continue;
+        auto name=family_name(*family.Get());if(name.empty())continue;
+        result.all.push_back(name);
+        ComPtr<IDWriteFont> font;ComPtr<IDWriteFont1> newer;
+        if(SUCCEEDED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STRETCH_NORMAL,DWRITE_FONT_STYLE_NORMAL,font.GetAddressOf()))&&
+           SUCCEEDED(font.As(&newer))&&newer->IsMonospacedFont())result.mono.push_back(std::move(name));
+    }
+    std::ranges::sort(result.all);std::ranges::sort(result.mono);return result;
+}
+std::wstring resolved_font(State& s,std::wstring_view requested,std::wstring_view fallback,bool mono=false){
+    if(!s.write)return std::wstring(fallback);
+    ComPtr<IDWriteFontCollection> collection;
+    if(FAILED(s.write->GetSystemFontCollection(collection.GetAddressOf())))return std::wstring(fallback);
+    auto exists=[&](std::wstring_view name){
+        if(name.empty())return false;
+        UINT32 index{};BOOL found=FALSE;
+        auto str=std::wstring(name);
+        if(FAILED(collection->FindFamilyName(str.c_str(),&index,&found))||!found)return false;
+        if(!mono)return true;
+        ComPtr<IDWriteFontFamily> family;ComPtr<IDWriteFont> font;ComPtr<IDWriteFont1> newer;
+        return SUCCEEDED(collection->GetFontFamily(index,family.GetAddressOf())) &&
+            SUCCEEDED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STRETCH_NORMAL,DWRITE_FONT_STYLE_NORMAL,font.GetAddressOf())) &&
+            SUCCEEDED(font.As(&newer)) && newer->IsMonospacedFont();
+    };
+    if(exists(requested))return std::wstring(requested);
+    if(exists(fallback))return std::wstring(fallback);
+    if(mono&&exists(L"Consolas"))return L"Consolas";
+    return mono?L"Consolas":L"Segoe UI";
+}
+D2D1_COLOR_F colorf(COLORREF color){return D2D1::ColorF(GetRValue(color)/255.f,GetGValue(color)/255.f,GetBValue(color)/255.f);}
+void update_fonts(State& s){
+    if(!s.list)return;
+    s.textScale=1.0;
+    if(s.prefs.follow_text_scale)try{s.textScale=winrt::Windows::UI::ViewManagement::UISettings().TextScaleFactor();}catch(...){}
+    if(!std::isfinite(s.textScale)||s.textScale<=0)s.textScale=1;
+    s.layoutScale=s.prefs.scale/100.0*std::max(1.0,s.textScale*s.prefs.ui_pt/10.0);
+    s.uiFamily=resolved_font(s,s.prefs.ui,L"Segoe UI");
+    s.listFamily=resolved_font(s,s.prefs.list,s.uiFamily);
+    s.monoFamily=resolved_font(s,s.prefs.mono,L"Cascadia Mono",true);
+    s.cjkFamily=s.prefs.cjk.empty()?L"":resolved_font(s,s.prefs.cjk,s.listFamily);
+    auto make=[&](const std::wstring& name,unsigned pt){
+        return CreateFontW(-std::max(1,static_cast<int>(std::lround(s.font_dip(pt)*s.dpi/96.0))),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
+            DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,name.c_str());
+    };
+    auto ui=make(s.uiFamily,s.prefs.ui_pt),list=make(s.listFamily,std::max({s.prefs.list_pt,s.prefs.mono_pt,s.prefs.cjk_pt})),mono=make(s.monoFamily,s.prefs.mono_pt);
+    auto set=[&](HWND wnd,HFONT font){SendMessageW(wnd,WM_SETFONT,reinterpret_cast<WPARAM>(font?reinterpret_cast<HGDIOBJ>(font):GetStockObject(DEFAULT_GUI_FONT)),TRUE);};
+    for(auto control:s.buttons)set(control,ui);
+    for(auto control:{s.up,s.search,s.previous,s.next,s.status})set(control,ui);
+    set(s.address,s.prefs.mode==ap::Mono::latin?mono:ui);set(s.metrics,mono);set(s.list,list);
+    if(auto header=ListView_GetHeader(s.list))set(header,ui);
+    if(s.uiFont)DeleteObject(s.uiFont);if(s.listFont)DeleteObject(s.listFont);if(s.monoFont)DeleteObject(s.monoFont);
+    s.uiFont=ui;s.listFont=list;s.monoFont=mono;
+    if(s.write){
+        auto format=[&](ComPtr<IDWriteTextFormat>& target,const std::wstring& family,float size,DWRITE_FONT_WEIGHT weight){
+            target.Reset();
+            s.write->CreateTextFormat(family.c_str(),nullptr,weight,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"",target.GetAddressOf());
+            if(target){target->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);target->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);}
+        };
+        format(s.title,s.uiFamily,s.font_dip(s.prefs.ui_pt)*1.9f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        format(s.subtitle,s.uiFamily,s.font_dip(s.prefs.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
+        format(s.listText,s.listFamily,s.font_dip(s.prefs.list_pt),DWRITE_FONT_WEIGHT_NORMAL);
+        format(s.metricText,s.uiFamily,s.font_dip(s.prefs.ui_pt),DWRITE_FONT_WEIGHT_NORMAL);
+    }
+    s.dcTarget.Reset();
+    InvalidateRect(s.list,nullptr,TRUE);
+}
 void theme(State& s){
     HIGHCONTRASTW hc{sizeof(hc)};SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0);
     try{auto color=winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Background);s.dark=color.R+color.G+color.B<384;}catch(...){s.dark=false;}
-    if(hc.dwFlags&HCF_HIGHCONTRASTON)s.dark=GetRValue(GetSysColor(COLOR_WINDOW))<128;
+    s.highContrast=(hc.dwFlags&HCF_HIGHCONTRASTON)!=0;
+    if(s.prefs.theme!=ap::Theme::system)s.dark=s.prefs.theme==ap::Theme::dark;
+    if(s.highContrast)s.dark=GetRValue(GetSysColor(COLOR_WINDOW))<128;
     BOOL dark=s.dark;DwmSetWindowAttribute(s.hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     DWM_WINDOW_CORNER_PREFERENCE corner=DWMWCP_ROUND;DwmSetWindowAttribute(s.hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
-    DWM_SYSTEMBACKDROP_TYPE mica=DWMSBT_MAINWINDOW;DwmSetWindowAttribute(s.hwnd,DWMWA_SYSTEMBACKDROP_TYPE,&mica,sizeof(mica));
+    DWM_SYSTEMBACKDROP_TYPE mica=s.highContrast?DWMSBT_NONE:DWMSBT_MAINWINDOW;DwmSetWindowAttribute(s.hwnd,DWMWA_SYSTEMBACKDROP_TYPE,&mica,sizeof(mica));
     ListView_SetBkColor(s.list,s.panel());ListView_SetTextBkColor(s.list,s.panel());ListView_SetTextColor(s.list,s.fg());
     InvalidateRect(s.hwnd,nullptr,TRUE);InvalidateRect(s.list,nullptr,TRUE);
 }
 void layout(State& s){
     RECT r{};GetClientRect(s.hwnd,&r);int w=r.right,h=r.bottom,margin=s.px(20);
-    int buttonWidth=std::max(s.px(82),(w-2*margin-6*s.px(8))/7);
-    for(int i=0;i<7;++i)MoveWindow(s.buttons[i],margin+i*(buttonWidth+s.px(8)),s.px(86),buttonWidth,s.px(34),TRUE);
-    int searchWidth=s.px(220);
-    MoveWindow(s.up,margin,s.px(132),s.px(60),s.px(30),TRUE);
-    MoveWindow(s.address,margin+s.px(70),s.px(132),std::max(1,w-2*margin-s.px(80)-searchWidth),s.px(30),TRUE);
-    MoveWindow(s.search,w-margin-searchWidth,s.px(132),searchWidth,s.px(30),TRUE);
-    MoveWindow(s.list,margin,s.px(174),std::max(1,w-2*margin),std::max(1,h-s.px(252)),TRUE);
-    MoveWindow(s.meter,margin,std::max(0,h-s.px(71)),std::max(1,w-2*margin),s.px(5),TRUE);
-    MoveWindow(s.metrics,margin,std::max(0,h-s.px(62)),std::max(1,w-2*margin),s.px(24),TRUE);
-    MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin-s.px(144)),s.px(26),TRUE);
-    MoveWindow(s.previous,w-margin-s.px(140),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
-    MoveWindow(s.next,w-margin-s.px(70),std::max(0,h-s.px(35)),s.px(66),s.px(26),TRUE);
+    int usable=std::max(1,w-2*margin),gap=std::max(1,s.px(8));
+    int columns=std::clamp((usable+gap)/std::max(1,s.px(82)+gap),1,7);
+    int buttonWidth=std::max(1,(usable-(columns-1)*gap)/columns);
+    for(int i=0;i<7;++i)MoveWindow(s.buttons[i],margin+(i%columns)*(buttonWidth+gap),s.px(86)+(i/columns)*s.px(42),buttonWidth,s.px(34),TRUE);
+    int navY=s.px(90)+((6/columns)+1)*s.px(42);
+    int searchWidth=std::max(1,std::min(s.px(220),usable/3)),upWidth=std::min(s.px(60),usable/4);
+    MoveWindow(s.up,margin,navY,upWidth,s.px(30),TRUE);
+    MoveWindow(s.address,margin+upWidth+gap,navY,std::max(1,usable-upWidth-searchWidth-2*gap),s.px(30),TRUE);
+    MoveWindow(s.search,w-margin-searchWidth,navY,searchWidth,s.px(30),TRUE);
+    int top=navY+s.px(42);
+    int metricHeight=std::max(s.px(24),static_cast<int>(std::ceil(s.font_dip(std::max({s.prefs.ui_pt,s.prefs.mono_pt,s.prefs.cjk_pt}))*s.dpi/96.0*1.45)));
+    int statusHeight=std::max(s.px(26),metricHeight);
+    int statusY=std::max(0,h-statusHeight-s.px(9));
+    int metricY=std::max(0,statusY-metricHeight-s.px(3));
+    int meterY=std::max(0,metricY-s.px(9));
+    MoveWindow(s.list,margin,top,usable,std::max(1,meterY-top-s.px(7)),TRUE);
+    MoveWindow(s.meter,margin,meterY,usable,s.px(5),TRUE);
+    MoveWindow(s.metrics,margin,metricY,usable,metricHeight,TRUE);
+    MoveWindow(s.status,margin,statusY,std::max(1,w-2*margin-s.px(144)),statusHeight,TRUE);
+    MoveWindow(s.previous,w-margin-s.px(140),statusY,s.px(66),statusHeight,TRUE);
+    MoveWindow(s.next,w-margin-s.px(70),statusY,s.px(66),statusHeight,TRUE);
     ListView_SetColumnWidth(s.list,0,std::max(s.px(150),w-2*margin-s.px(420)));
     ListView_SetColumnWidth(s.list,1,s.px(125));ListView_SetColumnWidth(s.list,2,s.px(75));ListView_SetColumnWidth(s.list,3,s.px(125));ListView_SetColumnWidth(s.list,4,s.px(90));
     if(s.target)s.target->Resize(D2D1::SizeU(std::max(1,w),std::max(1,h)));
     InvalidateRect(s.hwnd,nullptr,FALSE);
+}
+ComPtr<IDWriteTextLayout> make_text(State& s,std::wstring_view text,IDWriteTextFormat* format,float width,float height,bool mixed,bool right=false){
+    ComPtr<IDWriteTextLayout> layout;
+    if(!s.write||!format||!std::in_range<UINT32>(text.size())||width<=0||height<=0)return layout;
+    if(FAILED(s.write->CreateTextLayout(text.data(),static_cast<UINT32>(text.size()),format,width,height,layout.GetAddressOf())))return {};
+    layout->SetTextAlignment(right?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+    ComPtr<IDWriteInlineObject> ellipsis;
+    if(SUCCEEDED(s.write->CreateEllipsisTrimmingSign(format,ellipsis.GetAddressOf()))){
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};layout->SetTrimming(&trim,ellipsis.Get());
+    }
+    ComPtr<IDWriteTypography> typography;
+    if(SUCCEEDED(s.write->CreateTypography(typography.GetAddressOf()))){
+        if(!s.prefs.ligatures){
+            for(auto tag:{DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES,DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES})
+                typography->AddFontFeature({tag,0});
+        }
+        if(s.prefs.mode==ap::Mono::tabular)typography->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1});
+        layout->SetTypography(typography.Get(),{0,static_cast<UINT32>(text.size())});
+    }
+    if(mixed)for(auto run:ap::runs(text)){
+        DWRITE_TEXT_RANGE range{run.start,run.length};
+        if(s.prefs.mode==ap::Mono::latin&&(run.script==ap::Script::digit||run.script==ap::Script::latin)){
+            layout->SetFontFamilyName(s.monoFamily.c_str(),range);layout->SetFontSize(s.font_dip(s.prefs.mono_pt),range);
+        }else if(run.script==ap::Script::cjk){
+            if(!s.cjkFamily.empty())layout->SetFontFamilyName(s.cjkFamily.c_str(),range);
+            layout->SetFontSize(s.font_dip(s.prefs.cjk_pt),range);
+        }
+    }
+    return layout;
+}
+bool draw_cell(State& s,HDC dc,RECT rect,std::wstring_view text,IDWriteTextFormat* format,COLORREF fg,COLORREF bg,bool right=false,bool fill=true){
+    if(rect.right<=rect.left||rect.bottom<=rect.top||!s.factory||!format)return false;
+    if(!s.dcTarget){
+        auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+        if(FAILED(s.factory->CreateDCRenderTarget(&props,s.dcTarget.GetAddressOf())))return false;
+        s.dcTarget->SetDpi(static_cast<float>(s.dpi),static_cast<float>(s.dpi));
+    }
+    if(FAILED(s.dcTarget->BindDC(dc,&rect)))return false;
+    auto width=(rect.right-rect.left)*96.f/s.dpi,height=(rect.bottom-rect.top)*96.f/s.dpi;
+    auto pad=std::min(5.f,width/4);
+    auto layout=make_text(s,text,format,width-2*pad,height,true,right);
+    if(!layout)return false;
+    auto target=s.dcTarget.Get();ComPtr<ID2D1SolidColorBrush> brush;
+    if(FAILED(target->CreateSolidColorBrush(colorf(fg),brush.GetAddressOf())))return false;
+    target->BeginDraw();
+    if(fill)target->Clear(colorf(bg));
+    target->DrawTextLayout(D2D1::Point2F(pad,0),layout.Get(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    if(FAILED(target->EndDraw())){s.dcTarget.Reset();return false;}
+    return true;
+}
+std::wstring cell_text(const State& s,size_t index,int column){
+    if(index>=s.rows.size())return {};
+    const auto& row=s.rows[index];const Entry* e=row.index?&s.entries[*row.index]:nullptr;
+    switch(column){
+        case 0:return row.name;
+        case 1:return e&&!row.directory?std::to_wstring(e->size):L"";
+        case 2:return row.directory?L"Folder":L"File";
+        case 3:return e&&!row.directory?std::to_wstring(e->packed):L"";
+        case 4:return e&&e->encrypted?L"Yes":L"";
+        default:return {};
+    }
+}
+LRESULT draw_list(State& s,NMLVCUSTOMDRAW& draw){
+    switch(draw.nmcd.dwDrawStage){
+        case CDDS_PREPAINT:return CDRF_NOTIFYITEMDRAW;
+        case CDDS_ITEMPREPAINT:return CDRF_NOTIFYSUBITEMDRAW;
+        case CDDS_ITEMPREPAINT|CDDS_SUBITEM:{
+            auto index=static_cast<int>(draw.nmcd.dwItemSpec);
+            if(index<0)return CDRF_DODEFAULT;
+            RECT rect{};
+            if(!ListView_GetSubItemRect(s.list,index,draw.iSubItem,LVIR_BOUNDS,&rect))return CDRF_DODEFAULT;
+            if(draw.iSubItem==0){RECT column{};auto header=ListView_GetHeader(s.list);if(header&&Header_GetItemRect(header,0,&column)){MapWindowPoints(header,s.list,reinterpret_cast<POINT*>(&column),2);rect.left=column.left;rect.right=column.right;}}
+            const auto selected=(ListView_GetItemState(s.list,index,LVIS_SELECTED)&LVIS_SELECTED)!=0;
+            auto fg=selected?GetSysColor(COLOR_HIGHLIGHTTEXT):s.fg(),bg=selected?GetSysColor(COLOR_HIGHLIGHT):s.panel();
+            auto text=cell_text(s,s.pageStart+static_cast<size_t>(index),draw.iSubItem);
+            if(draw_cell(s,draw.nmcd.hdc,rect,text,s.listText.Get(),fg,bg,draw.iSubItem==1||draw.iSubItem==3)){
+                if(draw.iSubItem==0&&(draw.nmcd.uItemState&CDIS_FOCUS)&&GetFocus()==s.list)DrawFocusRect(draw.nmcd.hdc,&rect);
+                return CDRF_SKIPDEFAULT;
+            }
+            draw.clrText=fg;draw.clrTextBk=bg;return CDRF_DODEFAULT;
+        }
+        default:return CDRF_DODEFAULT;
+    }
 }
 void paint(State& s){
     PAINTSTRUCT ps{};BeginPaint(s.hwnd,&ps);RECT r{};GetClientRect(s.hwnd,&r);
@@ -135,16 +328,16 @@ void paint(State& s){
     }
     if(s.target){
         auto t=s.target.Get();t->BeginDraw();
-        t->Clear(s.dark?D2D1::ColorF(0x202020):D2D1::ColorF(0xF3F3F3));
+        t->Clear(colorf(s.bg()));
         ComPtr<ID2D1SolidColorBrush> brush;
-        t->CreateSolidColorBrush(s.dark?D2D1::ColorF(0xEEEEEE):D2D1::ColorF(0x202020),brush.GetAddressOf());
+        t->CreateSolidColorBrush(colorf(s.fg()),brush.GetAddressOf());
         if(brush && s.title && s.subtitle){
             const auto width=t->GetSize().width;
-            t->DrawText(L"chaos.zip",9,s.title.Get(),D2D1::RectF(20,12,width-20,48),brush.Get());
-            brush->SetColor(s.dark?D2D1::ColorF(0xB5B5B5):D2D1::ColorF(0x555555));
+            t->DrawText(L"chaos.zip",9,s.title.Get(),D2D1::RectF(s.dip(20),s.dip(12),width-s.dip(20),s.dip(48)),brush.Get());
+            brush->SetColor(s.highContrast?colorf(s.fg()):s.dark?D2D1::ColorF(0xB5B5B5):D2D1::ColorF(0x555555));
             auto line=s.current.empty()?std::wstring(L"Native archive manager"):s.current.wstring();
             if(!s.parents.empty())line=std::format(L"{}  >  {}  (nested, read-only)",s.parents.front().path.filename().wstring(),s.current.filename().wstring());
-            t->DrawTextW(line.c_str(),static_cast<UINT32>(line.size()),s.subtitle.Get(),D2D1::RectF(20,50,width-20,78),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if(auto layout=make_text(s,line,s.subtitle.Get(),width-2*s.dip(20),s.dip(28),true))t->DrawTextLayout(D2D1::Point2F(s.dip(20),s.dip(50)),layout.Get(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         if(t->EndDraw()==D2DERR_RECREATE_TARGET)s.target.Reset();
     }else FillRect(ps.hdc,&ps.rcPaint,GetSysColorBrush(COLOR_WINDOW));
@@ -161,6 +354,7 @@ std::vector<fs::path> select_files(HWND hwnd,bool multi,bool folder=false){
     return paths;
 }
 constexpr UINT requestPassword=WM_APP+1;
+constexpr UINT textScaleChanged=WM_APP+2;
 std::wstring read_edit(HWND dlg,int id){
     HWND edit=GetDlgItem(dlg,id);
     int count=GetWindowTextLengthW(edit);
@@ -434,7 +628,7 @@ void controls(State& s){
     EnableWindow(s.previous,!s.busy&&s.pageStart>0);
     EnableWindow(s.next,!s.busy&&s.pageStart+pageSize<s.rows.size());
     if(s.menu){
-        for(int id:{Open,Create})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy?MF_ENABLED:MF_GRAYED));
+        for(int id:{Open,Create,Appearance})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy?MF_ENABLED:MF_GRAYED));
         for(int id:{Extract,Test,Refresh,CloseArchive,ExtractSelected,ExtractAll,SelectAll,CopyPaths,Properties,EnterFolder,Up,OpenEntry,OpenNested})
             EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened?MF_ENABLED:MF_GRAYED));
         for(int id:{Add,Remove,Rename,NewFolder})EnableMenuItem(s.menu,id,MF_BYCOMMAND|(!s.busy&&opened&&s.parents.empty()?MF_ENABLED:MF_GRAYED));
@@ -588,10 +782,62 @@ std::wstring display_time(uint64_t ticks){
     if(!FileTimeToSystemTime(&ft,&utc)||!SystemTimeToTzSpecificLocalTime(nullptr,&utc,&local))return L"Unavailable";
     return std::format(L"{:04}-{:02}-{:02} {:02}:{:02}:{:02}",local.wYear,local.wMonth,local.wDay,local.wHour,local.wMinute,local.wSecond);
 }
+bool apply_appearance(State& s,const ap::Preferences& p){
+    if(!ap::valid(p))throw std::invalid_argument("Font sizes must be 6–72 pt; interface scale 50–300%");
+    s.prefs=p;update_fonts(s);theme(s);layout(s);
+    try{if(s.prefsPath.empty())return false;ap::save(s.prefsPath,p);return true;}
+    catch(...){return false;}
+}
+void set_appearance_fields(HWND dlg,const ap::Preferences& p){
+    for(auto [id,value]:{std::pair{IDC_UI_FONT,p.ui},std::pair{IDC_LIST_FONT,p.list},std::pair{IDC_MONO_FONT,p.mono},std::pair{IDC_CJK_FONT,p.cjk}})SetDlgItemTextW(dlg,id,value.c_str());
+    for(auto [id,value]:{std::pair{IDC_UI_PT,p.ui_pt},std::pair{IDC_LIST_PT,p.list_pt},std::pair{IDC_MONO_PT,p.mono_pt},std::pair{IDC_CJK_PT,p.cjk_pt},std::pair{IDC_SCALE,p.scale}})SetDlgItemInt(dlg,id,value,FALSE);
+    SendDlgItemMessageW(dlg,IDC_THEME,CB_SETCURSEL,static_cast<WPARAM>(p.theme),0);
+    SendDlgItemMessageW(dlg,IDC_MONO_MODE,CB_SETCURSEL,static_cast<WPARAM>(p.mode),0);
+    CheckDlgButton(dlg,IDC_FOLLOW_TEXT,p.follow_text_scale?BST_CHECKED:BST_UNCHECKED);
+    CheckDlgButton(dlg,IDC_LIGATURES,p.ligatures?BST_CHECKED:BST_UNCHECKED);
+}
+INT_PTR CALLBACK appearance_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(dlg,DWLP_USER));
+    if(msg==WM_INITDIALOG){
+        s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        try{
+            auto fonts=installed_fonts(*s);
+            for(int id:{IDC_UI_FONT,IDC_LIST_FONT,IDC_CJK_FONT,IDC_MONO_FONT}){
+                const auto& names=id==IDC_MONO_FONT?fonts.mono:fonts.all;
+                if(id==IDC_LIST_FONT||id==IDC_CJK_FONT)SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L""));
+                for(const auto& font:names)SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(font.c_str()));
+            }
+            for(auto label:{L"System",L"Light",L"Dark"})SendDlgItemMessageW(dlg,IDC_THEME,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+            for(auto label:{L"Proportional",L"Tabular numerals",L"Latin + digits monospace"})SendDlgItemMessageW(dlg,IDC_MONO_MODE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+            set_appearance_fields(dlg,s->prefs);
+        }catch(...){EndDialog(dlg,IDCANCEL);}
+        return TRUE;
+    }
+    if(msg==WM_COMMAND && s){
+        if(LOWORD(wp)==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(LOWORD(wp)==IDC_APPEAR_DEFAULTS){set_appearance_fields(dlg,ap::Preferences{});return TRUE;}
+        if(LOWORD(wp)==IDOK||LOWORD(wp)==IDC_APPEAR_APPLY){
+            try{
+                ap::Preferences p;
+                p.ui=read_edit(dlg,IDC_UI_FONT);p.list=read_edit(dlg,IDC_LIST_FONT);p.mono=read_edit(dlg,IDC_MONO_FONT);p.cjk=read_edit(dlg,IDC_CJK_FONT);
+                auto number=[&](int id){BOOL ok{};auto value=GetDlgItemInt(dlg,id,&ok,FALSE);if(!ok)throw std::invalid_argument("Enter a positive integer");return value;};
+                p.ui_pt=number(IDC_UI_PT);p.list_pt=number(IDC_LIST_PT);p.mono_pt=number(IDC_MONO_PT);p.cjk_pt=number(IDC_CJK_PT);p.scale=number(IDC_SCALE);
+                p.theme=static_cast<ap::Theme>(SendDlgItemMessageW(dlg,IDC_THEME,CB_GETCURSEL,0,0));
+                p.mode=static_cast<ap::Mono>(SendDlgItemMessageW(dlg,IDC_MONO_MODE,CB_GETCURSEL,0,0));
+                p.follow_text_scale=IsDlgButtonChecked(dlg,IDC_FOLLOW_TEXT)==BST_CHECKED;p.ligatures=IsDlgButtonChecked(dlg,IDC_LIGATURES)==BST_CHECKED;
+                if(!apply_appearance(*s,p))MessageBoxW(dlg,L"Appearance applied for this session, but the portable settings file could not be saved.",L"Appearance",MB_ICONWARNING);
+                if(LOWORD(wp)==IDOK)EndDialog(dlg,IDOK);
+            }catch(const std::exception& e){MessageBoxW(dlg,wide(e.what()).c_str(),L"Appearance",MB_ICONERROR);}
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
 void command(State& s,int id){
     if(id==Cancel){s.progress.cancel=true;return;}
     if(id==ExitApp){SendMessageW(s.hwnd,WM_CLOSE,0,0);return;}
     if(s.busy)return;
+    if(id==Appearance){DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APPEARANCE),s.hwnd,appearance_dialog,reinterpret_cast<LPARAM>(&s));return;}
     if(!s.parents.empty() && (id==Add||id==Remove||id==Rename||id==NewFolder))return;
     if(id==OpenEntry||id==OpenNested){auto rows=selected_rows(s);if(rows.size()==1)open_entry(s,rows.front(),id==OpenNested);return;}
     if(id==CloseArchive){
@@ -744,6 +990,7 @@ HMENU make_menu(){
     AppendMenuW(edit,MF_STRING,Properties,L"Properties\tAlt+Enter");
     AppendMenuW(view,MF_STRING,Refresh,L"&Refresh\tF5");
     AppendMenuW(view,MF_STRING,Up,L"&Up\tBackspace");
+    AppendMenuW(view,MF_SEPARATOR,0,nullptr);AppendMenuW(view,MF_STRING,Appearance,L"&Appearance...");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(file),L"&File");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(edit),L"&Edit");
     AppendMenuW(root,MF_POPUP,reinterpret_cast<UINT_PTR>(view),L"&View");
@@ -848,10 +1095,6 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         s->dpi=GetDpiForWindow(hwnd);
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,s->factory.GetAddressOf());
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(s->write.GetAddressOf()));
-        if(s->write){
-            s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,26,L"en-US",s->title.GetAddressOf());
-            s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13,L"en-US",s->subtitle.GetAddressOf());
-        }
         constexpr std::array names{L"Open",L"Create",L"Add",L"Remove",L"Extract",L"Test",L"Cancel"};
         for(int i=0;i<std::ssize(names);++i){s->buttons[i]=CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open+i)),nullptr,nullptr);}
         s->up=CreateWindowW(L"BUTTON",L"Up",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Up),nullptr,nullptr);
@@ -862,10 +1105,10 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         ListView_SetExtendedListViewStyle(s->list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
         constexpr std::array cols{L"Name",L"Size (bytes)",L"Type",L"Packed (bytes)",L"Encrypted"};
         for(int i=0;i<std::ssize(cols);++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
-        s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
+        s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
         s->meter=CreateWindowW(PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,0,0,0,0,hwnd,nullptr,nullptr,nullptr);
         SendMessageW(s->meter,PBM_SETRANGE32,0,1000);
-        s->metrics=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFT|SS_ENDELLIPSIS,0,0,0,0,hwnd,nullptr,nullptr,nullptr);
+        s->metrics=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_OWNERDRAW,0,0,0,0,hwnd,nullptr,nullptr,nullptr);
         SendMessageW(s->metrics,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         s->previous=CreateWindowW(L"BUTTON",L"Previous",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(PreviousPage),nullptr,nullptr);
         s->next=CreateWindowW(L"BUTTON",L"Next",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(NextPage),nullptr,nullptr);
@@ -875,22 +1118,33 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         SendMessageW(s->list,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         SendMessageW(s->status,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         s->menu=make_menu();SetMenu(hwnd,s->menu);
-        DragAcceptFiles(hwnd,TRUE);theme(*s);controls(*s);layout(*s);return 0;}
+        DragAcceptFiles(hwnd,TRUE);update_fonts(*s);theme(*s);controls(*s);layout(*s);return 0;}
     case WM_SIZE:layout(*s);return 0;
-    case WM_DPICHANGED:{s->dpi=HIWORD(wp);s->target.Reset();auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layout(*s);return 0;}
-    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={s->px(780),s->px(420)};return 0;}
+    case WM_DPICHANGED:{s->dpi=HIWORD(wp);s->target.Reset();update_fonts(*s);auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layout(*s);return 0;}
+    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);m->ptMinTrackSize={std::min<LONG>(s->px(620),std::max<LONG>(320,work.right-work.left)),std::min<LONG>(s->px(420),std::max<LONG>(240,work.bottom-work.top))};return 0;}
     case WM_PAINT:paint(*s);return 0;
     case WM_ERASEBKGND:return 1;
-    case WM_SETTINGCHANGE:case WM_THEMECHANGED:theme(*s);return 0;
+    case textScaleChanged:case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_FONTCHANGE:if(s->list){update_fonts(*s);theme(*s);layout(*s);}return 0;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,s->fg());SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));}
     case WM_DRAWITEM:{
-        auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlType!=ODT_BUTTON)break;
+        auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if(d->CtlType==ODT_STATIC && (d->hwndItem==s->status||d->hwndItem==s->metrics)){
+            auto length=GetWindowTextLengthW(d->hwndItem);
+            std::wstring text(length+1,L'\0');GetWindowTextW(d->hwndItem,text.data(),length+1);text.resize(length);
+            if(!draw_cell(*s,d->hDC,d->rcItem,text,s->metricText.Get(),s->fg(),s->bg())){
+                auto brush=CreateSolidBrush(s->bg());FillRect(d->hDC,&d->rcItem,brush);DeleteObject(brush);
+                SetTextColor(d->hDC,s->fg());SetBkMode(d->hDC,TRANSPARENT);auto rect=d->rcItem;
+                DrawTextW(d->hDC,text.c_str(),-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+            }
+            return TRUE;
+        }
+        if(d->CtlType!=ODT_BUTTON)break;
         auto r=d->rcItem;bool disabled=(d->itemState&ODS_DISABLED)!=0;
-        COLORREF fill=disabled?s->panel():(d->CtlID==Extract?(s->dark?RGB(153,197,255):RGB(0,95,184)):(d->itemState&ODS_SELECTED?RGB(125,125,125):s->panel()));
+        COLORREF fill=s->highContrast?GetSysColor(COLOR_BTNFACE):disabled?s->panel():(d->CtlID==Extract?(s->dark?RGB(153,197,255):RGB(0,95,184)):(d->itemState&ODS_SELECTED?RGB(125,125,125):s->panel()));
         HBRUSH b=CreateSolidBrush(fill);HPEN p=CreatePen(PS_SOLID,1,s->dark?RGB(85,85,85):RGB(205,205,205));
         auto oldb=SelectObject(d->hDC,b),oldp=SelectObject(d->hDC,p);RoundRect(d->hDC,r.left,r.top,r.right,r.bottom,s->px(8),s->px(8));SelectObject(d->hDC,oldb);SelectObject(d->hDC,oldp);DeleteObject(b);DeleteObject(p);
-        SetBkMode(d->hDC,TRANSPARENT);SetTextColor(d->hDC,disabled?RGB(125,125,125):(d->CtlID==Extract?(s->dark?RGB(20,44,71):RGB(255,255,255)):s->fg()));
-        wchar_t text[64]{};GetWindowTextW(d->hwndItem,text,64);DrawTextW(d->hDC,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        SetBkMode(d->hDC,TRANSPARENT);SetTextColor(d->hDC,s->highContrast?GetSysColor(disabled?COLOR_GRAYTEXT:COLOR_BTNTEXT):disabled?RGB(125,125,125):(d->CtlID==Extract?(s->dark?RGB(20,44,71):RGB(255,255,255)):s->fg()));
+        wchar_t text[64]{};GetWindowTextW(d->hwndItem,text,64);auto oldFont=SelectObject(d->hDC,s->uiFont?reinterpret_cast<HGDIOBJ>(s->uiFont):GetStockObject(DEFAULT_GUI_FONT));DrawTextW(d->hDC,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);SelectObject(d->hDC,oldFont);
         if(d->itemState&ODS_FOCUS){InflateRect(&r,-3,-3);DrawFocusRect(d->hDC,&r);}return TRUE;}
     case WM_COMMAND:try{
         if(LOWORD(wp)==Search){
@@ -908,6 +1162,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }catch(const std::exception& e){MessageBoxW(hwnd,wide(e.what()).c_str(),L"chaos.zip",MB_ICONERROR);}return 0;}
     case WM_NOTIFY:{
         auto* h=reinterpret_cast<NMHDR*>(lp);
+        if(h->idFrom==Entries && h->code==NM_CUSTOMDRAW){try{return draw_list(*s,*reinterpret_cast<NMLVCUSTOMDRAW*>(lp));}catch(...){return CDRF_DODEFAULT;}}
         if(h->idFrom==Entries && h->code==LVN_COLUMNCLICK && !s->busy){
             auto column=reinterpret_cast<NMLISTVIEW*>(lp)->iSubItem;
             rebuild(*s,s->directory,read_edit(hwnd,Search),column,s->sortColumn==column?!s->descending:false);return 0;
@@ -926,16 +1181,7 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(h->idFrom==Entries && h->code==LVN_GETDISPINFOW){
             auto* d=reinterpret_cast<NMLVDISPINFOW*>(lp);auto i=d->item.iItem;
             if((d->item.mask&LVIF_TEXT)&&i>=0&&s->pageStart+static_cast<size_t>(i)<s->rows.size()){
-                auto& row=s->rows[s->pageStart+static_cast<size_t>(i)];
-                const Entry* e=row.index?&s->entries[*row.index]:nullptr;
-                std::wstring text;
-                switch(d->item.iSubItem){
-                    case 0:text=row.name;break;
-                    case 1:if(e&&!row.directory)text=std::to_wstring(e->size);break;
-                    case 2:text=row.directory?L"Folder":L"File";break;
-                    case 3:if(e&&!row.directory)text=std::to_wstring(e->packed);break;
-                    case 4:if(e&&e->encrypted)text=L"Yes";break;
-                }
+                auto text=cell_text(*s,s->pageStart+static_cast<size_t>(i),d->item.iSubItem);
                 if(d->item.pszText&&d->item.cchTextMax>0)lstrcpynW(d->item.pszText,text.c_str(),d->item.cchTextMax);
             }return 0;
         }break;}
@@ -994,10 +1240,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
     State s;
+    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.prefsPath=fs::path(path).parent_path()/L"chaoszip.appearance.ini";s.prefs=ap::load(s.prefsPath);}}catch(...){}
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
-    if(!hwnd)return 1;ShowWindow(hwnd,show);UpdateWindow(hwnd);
+    if(!hwnd)return 1;
+    winrt::Windows::UI::ViewManagement::UISettings settings{nullptr};
+    winrt::event_token textToken{};bool subscribed=false;
+    try{settings=winrt::Windows::UI::ViewManagement::UISettings();textToken=settings.TextScaleFactorChanged([hwnd](auto const&,auto const&){PostMessageW(hwnd,textScaleChanged,0,0);});subscribed=true;}catch(...){}
+    ShowWindow(hwnd,show);UpdateWindow(hwnd);
     int argc{};auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv){
         try{
             if(argc==2 && fs::is_regular_file(argv[1]))open_archive(s,argv[1]);
@@ -1017,6 +1268,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(accel&&TranslateAcceleratorW(hwnd,accel,&msg))continue;
         if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
     }
+    if(subscribed)try{settings.TextScaleFactorChanged(textToken);}catch(...){}
     if(accel)DestroyAcceleratorTable(accel);
     return static_cast<int>(msg.wParam);
 }
