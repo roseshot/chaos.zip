@@ -23,3 +23,7 @@ required; CI does not upload/download Actions artifacts. C++26 and direct
 official 7-Zip interfaces remain the baseline.
 
 Large-file batch: streaming cancellation and byte counters, advisory disk/RAM telemetry, engine-native resource options, background view construction, and sparse 64-bit seek regression tests. Full payload benchmarks, volume creation, shared signature scanning, and on-demand metadata storage remain follow-up work.
+
+Prioritize complete everyday archive workflows before optional resource tuning,
+advanced visualization or shell integration. Basic interactions batch: rename,
+new folder, menus, keyboard shortcuts, properties, refresh/close, and mixed drag/drop.

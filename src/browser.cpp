@@ -101,4 +101,33 @@ std::vector<uint32_t> selected_indices(std::span<const Entry> entries,std::span<
     }
     return {result.begin(),result.end()};
 }
+std::vector<RenameEntry> rename_entries(std::span<const Entry> entries,const BrowserRow& row,std::wstring_view leaf){
+    auto name=safe_relative(std::wstring(leaf));
+    if(name.has_parent_path())throw std::invalid_argument("Enter a single file or folder name");
+    auto target=(fs::path(parent_directory(row.path))/name).wstring();
+    std::vector<RenameEntry> result;
+    if(!row.directory){
+        if(!row.index || *row.index>=entries.size())throw std::invalid_argument("No archive entry selected");
+        result.push_back({*row.index,std::move(target)});
+        return result;
+    }
+    // An implicit directory has no index; a path boundary includes its descendants.
+    const auto prefix=row.path+L"\\";
+    const auto targetPrefix=target+L"\\";
+    if(row.path!=target){
+        for(const auto& entry:entries){
+            auto path=archive_path(entry.path);
+            if(path==target || path.starts_with(targetPrefix))
+                throw std::invalid_argument("Rename target directory already exists");
+        }
+    }
+    for(size_t i=0;i<entries.size();++i){
+        auto path=archive_path(entries[i].path);
+        if(path==row.path && entries[i].directory)result.push_back({static_cast<uint32_t>(i),target});
+        else if(path.starts_with(prefix))result.push_back({static_cast<uint32_t>(i),target+path.substr(row.path.size())});
+    }
+    if(result.empty())throw std::invalid_argument("No archive entries selected");
+    return result;
+}
+
 }

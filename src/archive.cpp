@@ -635,7 +635,7 @@ public:
     }
 };
 constexpr UInt32 newItem=(std::numeric_limits<UInt32>::max)();
-struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;UInt32 old=newItem;};
+struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;UInt32 old=newItem;bool renamed=false;};
 struct NameLess {
     bool operator()(const std::wstring& a,const std::wstring& b)const{
         return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_LESS_THAN;
@@ -699,9 +699,9 @@ void verify_editable(Session& s,const fs::path& path,const PasswordContext& pass
         throw std::runtime_error("Editing archives with external or trailing data is not implemented");
 }
 class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback,ICryptoGetTextPassword2>{
-    std::span<const Input> files_;Progress& p_;const CreateOptions& options_;
+    std::span<const Input> files_;Progress& p_;const CreateOptions& options_;IInArchive* source_;
 public:
-    Update(std::span<const Input> f,Progress& p,const CreateOptions& options):files_(f),p_(p),options_(options){}
+    Update(std::span<const Input> f,Progress& p,const CreateOptions& options,IInArchive* source=nullptr):files_(f),p_(p),options_(options),source_(source){}
     HRESULT STDMETHODCALLTYPE CryptoGetTextPassword2(Int32* defined,BSTR* out) noexcept override{
         if(!defined || !out)return E_POINTER;
         *defined=options_.password.has_value();*out=nullptr;
@@ -726,13 +726,18 @@ public:
     HRESULT STDMETHODCALLTYPE GetUpdateItemInfo(UInt32 i,Int32* data,Int32* props,UInt32* old) noexcept override{
         if(i>=files_.size())return E_INVALIDARG;
         const auto source=item(i).old;
-        if(data)*data=source==newItem;if(props)*props=source==newItem;if(old)*old=source;return p_.cancel?E_ABORT:S_OK;
+        if(data)*data=source==newItem;if(props)*props=source==newItem||item(i).renamed;if(old)*old=source;return p_.cancel?E_ABORT:S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProperty(UInt32 i,PROPID id,PROPVARIANT* value) noexcept override{
         if(i>=files_.size())return E_INVALIDARG;PropVariantInit(value);const auto& f=item(i);
-        if(f.old!=newItem)return S_OK;
+        if(f.old!=newItem){
+            if(!f.renamed)return S_OK;
+            // Preserve upstream properties for a metadata-only rename.
+            if(id!=kpidPath && id!=kpidIsDir && id!=kpidSize)
+                return source_?source_->GetProperty(f.old,id,value):E_UNEXPECTED;
+        }
         switch(id){
-        case kpidPath:value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
+        case kpidPath:if(!std::in_range<UINT>(f.name.size()))return E_INVALIDARG;value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
         case kpidIsDir:value->vt=VT_BOOL;value->boolVal=f.directory?VARIANT_TRUE:VARIANT_FALSE;break;
         case kpidSize:value->vt=VT_UI8;value->uhVal.QuadPart=f.size;break;
         default:break;
@@ -850,11 +855,15 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     out.commit(conflict);
 }
 void edit(const fs::path& path,std::span<const fs::path> additions,Progress& progress,const EditOptions& options){
-    if(additions.empty() && options.remove.empty())return;
+    if(additions.empty() && options.remove.empty() && options.rename.empty() && options.folders.empty())return;
     const auto dest=fs::absolute(path).lexically_normal();
     if(attributes(dest)==INVALID_FILE_ATTRIBUTES)throw std::runtime_error("Archive no longer exists");
     progress.begin(Phase::collecting,ProgressUnit::items);
     auto incoming=collect_inputs(dest,additions,progress,options.directory.empty()?fs::path{}:safe_relative(options.directory));
+    for(const auto& folder:options.folders){
+        if(progress.cancel)throw std::runtime_error("Cancelled");
+        incoming.push_back({{},safe_relative(folder).wstring(),0,true});
+    }
     const auto originalSize=fs::file_size(dest);
     const auto originalTime=fs::last_write_time(dest);
     StagedFile out(dest,progress);
@@ -867,6 +876,12 @@ void edit(const fs::path& path,std::span<const fs::path> additions,Progress& pro
         std::set<UInt32> removed;
         if(!options.remove.empty())removed.insert(options.remove.begin(),options.remove.end());
         if(!removed.empty() && *removed.rbegin()>=count)throw std::runtime_error("Selected item no longer exists");
+        std::map<UInt32,std::wstring> renamed;
+        for(const auto& item:options.rename){
+            if(item.index>=count || removed.contains(item.index))throw std::runtime_error("Invalid rename index");
+            if(!renamed.try_emplace(item.index,safe_relative(item.path).wstring()).second)
+                throw std::runtime_error("Duplicate rename index");
+        }
         std::vector<Input> retained;
         std::map<std::wstring,std::vector<size_t>> existing;
         for(UInt32 i=0;i<count;++i){
@@ -875,8 +890,38 @@ void edit(const fs::path& path,std::span<const fs::path> additions,Progress& pro
             if(e.encrypted)throw std::runtime_error("Encrypted archive updates are not implemented");
             if(removed.contains(i))continue;
             auto name=normalized_name(e.path);
+            bool changed=false;
+            if(auto found=renamed.find(i);found!=renamed.end()){
+                changed=found->second!=name;name=found->second;
+            }
             existing[name].push_back(retained.size());
-            retained.push_back({{},std::move(name),e.size,e.directory,i});
+            retained.push_back({{},std::move(name),e.size,e.directory,i,changed});
+        }
+        // Check only renamed items against the resulting namespace. Other legacy
+        // entries are retained without silently normalizing their original names.
+        for(const auto& file:retained){
+            if(!file.renamed)continue;
+            if(existing.at(file.name).size()!=1)throw std::runtime_error("Rename target already exists");
+            for(auto parent=fs::path(file.name).parent_path();!parent.empty();parent=parent.parent_path()){
+                if(auto found=existing.find(parent.wstring());found!=existing.end())
+                    for(auto index:found->second)if(!retained[index].directory)
+                        throw std::runtime_error("Rename target has a file as parent");
+            }
+            if(!file.directory){
+                auto prefix=file.name+L"\\";
+                auto child=existing.lower_bound(prefix);
+                if(child!=existing.end()&&child->first.starts_with(prefix))
+                    throw std::runtime_error("Rename target conflicts with a directory subtree");
+            }
+        }
+        // An implicit directory may already exist even without an explicit directory entry.
+        // Prevent merging a renamed directory into an existing unrelated subtree.
+        for(const auto& file:retained){
+            if(!file.renamed||!file.directory)continue;
+            auto prefix=file.name+L"\\";
+            for(auto it=existing.lower_bound(prefix);it!=existing.end()&&it->first.starts_with(prefix);++it)
+                for(auto index:it->second)if(!retained[index].renamed)
+                    throw std::runtime_error("Rename target directory already exists");
         }
         std::set<size_t> replaced;
         std::vector<Input> accepted;
@@ -907,7 +952,7 @@ void edit(const fs::path& path,std::span<const fs::path> additions,Progress& pro
             }
             accepted.push_back(std::move(file));
         }
-        if(removed.empty() && accepted.empty())return;
+        if(removed.empty() && accepted.empty() && std::ranges::none_of(retained,[](const Input& i){return i.renamed;}))return;
         std::vector<Input> items;
         for(size_t i=0;i<retained.size();++i)if(!replaced.contains(i))items.push_back(std::move(retained[i]));
         if(accepted.size()>newItem-items.size())throw std::runtime_error("7-Zip item index capacity exceeded");
@@ -915,7 +960,7 @@ void edit(const fs::path& path,std::span<const fs::path> additions,Progress& pro
         ComPtr<IOutArchive> writer;
         check(session.arc->QueryInterface(IID_IOutArchive,reinterpret_cast<void**>(writer.GetAddressOf())),"Get archive update interface");
         const CreateOptions defaults{};
-        ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(items,progress,defaults));
+        ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(items,progress,defaults,session.arc.Get()));
         progress.begin(Phase::coding,ProgressUnit::bytes);
         check(writer->UpdateItems(out.stream.Get(),static_cast<UInt32>(items.size()),cb.Get()),"Update archive");
         // The source stream and writer are released before replacing the original.

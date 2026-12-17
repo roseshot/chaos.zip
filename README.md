@@ -125,3 +125,12 @@ source and other applicable obligations. Official source:
 https://github.com/ip7z/7zip/releases/tag/26.06. Preserve the repository LICENSE.
 
 Build and test on real Windows 11 25H2/26H2 before release.
+
+### Basic archive interactions
+
+Native menus, context menus and keyboard shortcuts expose open/create/close,
+refresh, add, rename, new folder, remove, extract selected/all, test, copy paths,
+and properties. Mixed file/folder drag-and-drop offers create or add (and open
+for a single file). Rename and empty-folder creation use staged 7z/ZIP updates;
+implicit folder renames update all descendants. Existing encrypted and multi-volume
+archives remain read-only for edits. No automatic execution of archive entries.

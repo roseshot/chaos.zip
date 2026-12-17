@@ -80,11 +80,14 @@ void extract(const fs::path& archive, const fs::path& directory, Progress&, Conf
 void test(const fs::path&, Progress&, const ReadOptions& = {});
 void create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail, const CreateOptions& = {});
 // Update copies retained entries via the engine and stages a replacement archive.
+struct RenameEntry {uint32_t index;std::wstring path;};
 struct EditOptions {
     std::wstring directory;
     std::span<const uint32_t> remove{};
     Conflict conflict=Conflict::fail;
     std::wstring format;
+    std::span<const RenameEntry> rename{};
+    std::span<const std::wstring> folders{}; // Full archive-relative paths.
 };
 void edit(const fs::path&, std::span<const fs::path> additions, Progress&, const EditOptions& = {});
 [[nodiscard]] fs::path safe_relative(std::wstring name);

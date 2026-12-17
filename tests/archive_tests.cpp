@@ -100,6 +100,10 @@ int main(int argc,char** argv){
         auto found=browse(model,BrowserOptions{.query=L"A.TXT",.sort_column=1,.descending=true});
         require(found.size()==2 && found[0].index==0 && found[1].index==4);
         require(parent_directory(L"src\\sub")==L"src");
+        auto renames=rename_entries(model,rootRows[1],L"source");
+        require(renames.size()==3 && renames[0].index==0 && renames[0].path==L"source\\a.txt");
+        bool conflictRename=false;try{(void)rename_entries(model,rootRows[1],L"other");}catch(...){conflictRename=true;}
+        require(conflictRename);
         if(argc>1 && std::string_view(argv[1])=="large"){large_files();return 0;}
         auto resources=system_resources();require(resources.logical_processors>0);
         Progress telemetry;telemetry.reset();
@@ -275,10 +279,32 @@ int main(int argc,char** argv){
                 edit(editable,{},p,EditOptions{.remove=remove});
                 auto remaining=list(editable,p);
                 require(remaining.size()==1 && remaining.front().path.ends_with(L"added.txt"));
+                auto rootView=browse(remaining);
+                auto rename=rename_entries(remaining,rootView.front(),L"renamed");
+                edit(editable,{},p,EditOptions{.rename=rename});
+                remaining=list(editable,p);
+                require(remaining.size()==1 && archive_path(remaining.front().path)==L"renamed\\added.txt");
+                const std::array folders{std::wstring(L"empty")};
+                edit(editable,{},p,EditOptions{.folders=folders});
+                remaining=list(editable,p);
+                require(remaining.size()==2);
+                const auto beforeRename=read_bytes(editable);
+                auto current=std::ranges::find_if(remaining,[](const Entry& e){return !e.directory;});
+                require(current!=remaining.end());
+                const std::array collision{RenameEntry{static_cast<uint32_t>(current-remaining.begin()),L"empty"}};
+                bool collisionRejected=false;
+                try{edit(editable,{},p,EditOptions{.rename=collision});}catch(...){collisionRejected=true;}
+                require(collisionRejected && read_bytes(editable)==beforeRename);
+                const std::array fileRename{RenameEntry{static_cast<uint32_t>(current-remaining.begin()),L"renamed\\final.txt"}};
+                edit(editable,{},p,EditOptions{.rename=fileRename});
+                auto renamedOut=root/(std::wstring_view(format)==L"zip"?L"zip-renamed":L"7z-renamed");
+                extract(editable,renamedOut,p);
+                require(read_bytes(renamedOut/L"renamed"/L"final.txt")=="added" && fs::is_directory(renamedOut/L"empty"));
                 test(editable,p);
-                const std::array last{uint32_t{0}};
-                edit(editable,{},p,EditOptions{.remove=last});
+                const std::array both{uint32_t{0},uint32_t{1}};
+                edit(editable,{},p,EditOptions{.remove=both});
                 require(list(editable,p).empty());
+
             }
             bool refusedEdit=false;
             try{edit(zip,std::array{added},p);}catch(...){refusedEdit=true;}
