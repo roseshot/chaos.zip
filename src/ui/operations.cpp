@@ -45,13 +45,13 @@ bool mark_internet_zone(const fs::path& path) {
     return ok;
 }
 void open_entry(State& s, const BrowserRow& row, bool nested) {
-    if (s.busy || row.directory || !row.index || *row.index >= s.workspace.active().entries.size())
+    if (s.busy || row.directory || !row.index || *row.index >= s.workspace.active().contents.entries().size())
         return;
     if (!nested &&
         i18n::message_box(s.window.hwnd, i18n::text(i18n::Text::external_open_question),
                           i18n::text(i18n::Text::open_entry), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
-    auto relative = safe_relative(s.workspace.active().entries[*row.index].path);
+    auto relative = safe_relative(s.workspace.active().contents.entries()[*row.index].path);
     auto source = s.workspace.active().current;
     auto stamp = s.workspace.active().currentRevision;
     auto format = s.workspace.active().currentFormat;
@@ -77,7 +77,7 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
               } else {
                   if (s.workspace.active().parents.empty())
                       s.result.pendingExternalCopy =
-                          ExternalCopy{source, file, stamp, index, s.workspace.active().entries[index].path, format};
+                          ExternalCopy{source, file, stamp, index, s.workspace.active().contents.entries()[index].path, format};
                   s.result.pendingExternal = std::move(file);
               }
               s.result.pendingTemp = std::move(temp);

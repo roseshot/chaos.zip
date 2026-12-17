@@ -85,3 +85,12 @@ UI edits pass their open-view revision to the writer. Publication withdraws
 the old entry point, retains original files in a sibling recovery directory,
 and publishes the new entry point last. Rollback restores originals on failure;
 this is not a multi-file filesystem transaction.
+
+Archive view indexing: `ArchiveIndex` owns the engine-order entries, normalized
+paths and sorted engine-index permutation. Ordinal prefix ranges use binary
+search; non-search browsing jumps over collapsed directory subtrees. Scoped
+search, selection, rename and export share the same immutable index. Workers
+build it with the listing, recheck the physical revision, and publish it together
+with the new rows after join. Each tab owns its index independently; no cached
+views refer to a movable entry buffer. Index construction adds O(n) storage and
+O(n log n) sorting, while directory browsing no longer scans unrelated subtrees.

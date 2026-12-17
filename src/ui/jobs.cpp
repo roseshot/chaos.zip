@@ -60,20 +60,22 @@ void load_pending(State& s, const fs::path& path, const ReadOptions& options, Vi
     const bool keep = policy == ViewPolicy::retain && s.workspace.active().current == path;
     auto directory = parent ? parent->directory : keep ? s.workspace.active().directory : std::wstring{};
     auto query = parent ? parent->query : keep ? s.workspace.active().query : std::wstring{};
-    auto rows = browse(listing.entries, BrowserOptions{.directory = directory,
+    ArchiveIndex contents(std::move(listing.entries), &s.task.progress());
+    auto rows = browse(contents, BrowserOptions{.directory = directory,
                                                        .query = query,
                                                        .sort_column = s.workspace.active().sortColumn,
                                                        .descending = s.workspace.active().descending,
                                                        .progress = &s.task.progress()});
     if (s.task.progress().cancel)
         throw i18n::Error(i18n::Text::cancelled);
+    check_revision(listing.revision);
     s.result.pendingRows = std::move(rows);
     s.result.viewDirectory = std::move(directory);
     s.result.viewQuery = std::move(query);
     s.result.viewSort = s.workspace.active().sortColumn;
     s.result.viewDescending = s.workspace.active().descending;
     s.result.pendingView = true;
-    s.result.pending = std::move(listing.entries);
+    s.result.pendingContents = std::move(contents);
     s.result.pendingFormat = std::move(listing.format);
     s.result.pendingPath = path;
     s.result.pendingRevision = std::move(listing.revision);
@@ -212,7 +214,7 @@ void poll_job(State& state) {
                 s->workspace.active().current = std::move(s->result.pendingPath);
                 s->workspace.active().currentRevision = std::move(s->result.pendingRevision);
                 s->workspace.active().currentFormat = std::move(s->result.pendingFormat);
-                s->workspace.active().entries = std::move(s->result.pending);
+                s->workspace.active().contents = std::move(s->result.pendingContents);
             }
             if (s->result.pendingView)
                 publish_view(*s);
@@ -252,7 +254,7 @@ void poll_job(State& state) {
             s->result.pendingExternal.clear();
             s->result.pendingExternalCopy.reset();
         } else {
-            s->result.pending.clear();
+            s->result.pendingContents = ArchiveIndex{};
             s->result.pendingRows.clear();
             s->result.pendingTemp.reset();
             s->result.pendingExternal.clear();

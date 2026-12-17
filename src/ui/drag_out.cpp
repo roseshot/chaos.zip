@@ -91,7 +91,7 @@ void drag_out(State& s, int item) {
         rows.push_back(s.workspace.active().rows[index]);
     }
     const auto& view = s.workspace.active();
-    const auto plan = model::export_plan(view.entries, rows);
+    const auto plan = model::export_plan(view.contents, rows);
     const auto source = view.current;
     const auto stamp = view.currentRevision;
     const auto format = view.currentFormat;

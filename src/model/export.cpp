@@ -4,9 +4,10 @@
 #include <stdexcept>
 #include <utility>
 namespace chaoszip::model {
-ExportPlan export_plan(std::span<const Entry> entries, std::span<const BrowserRow> rows) {
+ExportPlan export_plan(const ArchiveIndex& archive, std::span<const BrowserRow> rows) {
+    const auto entries = archive.entries();
     ExportPlan plan;
-    plan.indices = selected_indices(entries, rows);
+    plan.indices = selected_indices(archive, rows);
     if (plan.indices.empty())
         throw std::invalid_argument("No archive entries selected");
     std::set<fs::path> roots;
@@ -14,14 +15,14 @@ ExportPlan export_plan(std::span<const Entry> entries, std::span<const BrowserRo
         if (index >= entries.size())
             throw std::invalid_argument("Invalid archive selection");
         // Validate the actual engine entry before exposing any path to the Shell.
-        (void)safe_relative(archive_path(entries[index].path));
+        (void)safe_relative(archive.path(index));
     }
     for (const auto& row : rows) {
         if (row.index && *row.index >= entries.size())
             throw std::invalid_argument("Invalid archive selection");
         if (!row.directory && (!row.index || entries[*row.index].directory))
             throw std::invalid_argument("Invalid file selection");
-        auto root = safe_relative(row.directory ? row.path : archive_path(entries[*row.index].path));
+        auto root = safe_relative(row.directory ? row.path : archive.path(*row.index));
         roots.insert(std::move(root));
     }
     for (const auto& root : roots) {

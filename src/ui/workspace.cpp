@@ -17,7 +17,7 @@ void show_page(State& s) {
     EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
     auto text = i18n::format(i18n::Text::page_summary, count ? s.workspace.active().pageStart + 1 : 0,
                              s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
-                             s.workspace.active().entries.size());
+                             s.workspace.active().contents.entries().size());
     SetWindowTextW(s.window.status, text.c_str());
     InvalidateRect(s.window.list, nullptr, TRUE);
 }
@@ -43,7 +43,7 @@ void rebuild(State& s, std::wstring directory, std::wstring query, int column, b
         return;
     start(s, i18n::text(i18n::Text::building_view),
           [&s, directory = std::move(directory), query = std::move(query), column, descending] {
-              auto rows = browse(s.workspace.active().entries, BrowserOptions{.directory = directory,
+              auto rows = browse(s.workspace.active().contents, BrowserOptions{.directory = directory,
                                                                               .query = query,
                                                                               .sort_column = column,
                                                                               .descending = descending,
@@ -71,7 +71,7 @@ std::vector<BrowserRow> selected_rows(State& s) {
     return rows;
 }
 std::vector<uint32_t> selection(State& s) {
-    return selected_indices(s.workspace.active().entries, selected_rows(s));
+    return selected_indices(s.workspace.active().contents, selected_rows(s));
 }
 void open_folder(State& s, int item) {
     if (s.busy || item < 0)

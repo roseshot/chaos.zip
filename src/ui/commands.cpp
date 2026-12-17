@@ -130,8 +130,8 @@ void command(State& s, int id) {
             s.workspace.active().currentRevision != s.workspace.active().externalCopy->archiveRevision)
             throw i18n::Error(i18n::Text::err_external_revision);
         auto copy = *s.workspace.active().externalCopy;
-        if (copy.index >= s.workspace.active().entries.size() ||
-            s.workspace.active().entries[copy.index].path != copy.entryPath)
+        if (copy.index >= s.workspace.active().contents.entries().size() ||
+            s.workspace.active().contents.entries()[copy.index].path != copy.entryPath)
             throw i18n::Error(i18n::Text::err_entry_missing);
         auto question = i18n::format(i18n::Text::writeback_question, copy.entryPath, copy.disk.wstring());
         if (i18n::message_box(s.window.hwnd, question.c_str(), i18n::text(i18n::Text::writeback_title),
@@ -200,7 +200,7 @@ void command(State& s, int id) {
         start(s, i18n::text(i18n::Text::updating_archive),
               [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
                   check_revision(stamp);
-                  auto renames = rename_entries(s.workspace.active().entries, row, name);
+                  auto renames = rename_entries(s.workspace.active().contents, row, name);
                   auto password = operation_password(s.window.hwnd);
                   chaoszip::edit(
                       source, {}, s.task.progress(),
@@ -267,12 +267,12 @@ void command(State& s, int id) {
         auto text = i18n::format(
             i18n::Text::archive_properties, s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
             display::size_detail(s.workspace.active().currentRevision.size(), s.settings.values().size_units),
-            s.workspace.active().entries.size());
+            s.workspace.active().contents.entries().size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += i18n::text(i18n::Text::entry_prefix) + row.path;
             if (row.index) {
-                const auto& entry = s.workspace.active().entries[*row.index];
+                const auto& entry = s.workspace.active().contents.entries()[*row.index];
                 text += i18n::format(i18n::Text::entry_properties,
                                      display::size_detail(entry.size, s.settings.values().size_units),
                                      display::size_detail(entry.packed, s.settings.values().size_units),

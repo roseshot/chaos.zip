@@ -5,6 +5,7 @@
 #include <set>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 
 namespace chaoszip {
 std::wstring archive_path(std::wstring path) {
@@ -33,53 +34,92 @@ bool matches(std::wstring_view text, std::wstring_view query) {
                              static_cast<int>(query.size()), TRUE) >= 0;
 }
 }
-std::vector<BrowserRow> browse(std::span<const Entry> entries, const BrowserOptions& options) {
+ArchiveIndex::ArchiveIndex(std::vector<Entry> entries, Progress* progress) : entries_(std::move(entries)) {
+    if (progress)
+        progress->begin(Phase::listing, ProgressUnit::items, entries_.size());
+    paths_.reserve(entries_.size());
+    order_.reserve(entries_.size());
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (progress && progress->cancel)
+            throw std::runtime_error("Cancelled");
+        paths_.push_back(archive_path(entries_[i].path));
+        order_.push_back(static_cast<uint32_t>(i));
+        if (progress)
+            progress->completed = i + 1;
+    }
+    if (progress)
+        progress->begin(Phase::listing);
+    std::ranges::sort(order_, [&](uint32_t a, uint32_t b) {
+        if (progress && progress->cancel)
+            throw std::runtime_error("Cancelled");
+        const int order = paths_[a].compare(paths_[b]);
+        return order ? order < 0 : a < b;
+    });
+    if (progress && progress->cancel)
+        throw std::runtime_error("Cancelled");
+}
+std::span<const uint32_t> ArchiveIndex::range(std::wstring_view prefix) const noexcept {
+    if (prefix.empty() || order_.empty())
+        return order_;
+    const auto first = std::lower_bound(order_.begin(), order_.end(), prefix,
+        [&](uint32_t i, std::wstring_view value) { return paths_[i].compare(value) < 0; });
+    const auto last = std::partition_point(first, order_.end(),
+        [&](uint32_t i) { return std::wstring_view(paths_[i]).starts_with(prefix); });
+    return std::span<const uint32_t>(order_).subspan(static_cast<size_t>(first - order_.begin()),
+                                                   static_cast<size_t>(last - first));
+}
+std::vector<BrowserRow> browse(const ArchiveIndex& archive, const BrowserOptions& options) {
     std::vector<BrowserRow> rows;
     std::map<std::wstring, size_t> folders;
+    const auto entries = archive.entries();
     const auto prefix = options.directory.empty() ? std::wstring{} : std::wstring(options.directory) + L"\\";
+    const auto candidates = archive.range(prefix);
     if (options.progress)
-        options.progress->begin(Phase::listing, ProgressUnit::items, entries.size());
-    for (size_t i = 0; i < entries.size(); ++i) {
+        options.progress->begin(Phase::listing, ProgressUnit::items, candidates.size());
+    for (size_t position = 0; position < candidates.size(); ++position) {
         if (options.progress) {
             if (options.progress->cancel)
                 throw std::runtime_error("Cancelled");
-            options.progress->completed = i + 1;
+            options.progress->completed = position + 1;
         }
+        const auto i = candidates[position];
         const auto& entry = entries[i];
-        auto path = archive_path(entry.path);
-        if (!path.starts_with(prefix))
-            continue;
+        const auto& path = archive.path(i);
         if (path.size() <= prefix.size()) {
             if (prefix.empty() && matches(entry.path, options.query))
-                rows.push_back({entry.path, path, static_cast<uint32_t>(i), entry.directory});
+                rows.push_back({entry.path, path, i, entry.directory});
             continue;
         }
         auto relative = std::wstring_view(path).substr(prefix.size());
-        if (relative.front() == L'\\') {
+        if (relative.front() == L'\\' || !options.query.empty()) {
             if (matches(relative, options.query))
-                rows.push_back({std::wstring(relative), std::move(path), static_cast<uint32_t>(i), entry.directory});
-            continue;
-        }
-        if (!options.query.empty()) {
-            if (matches(relative, options.query))
-                rows.push_back({std::wstring(relative), std::move(path), static_cast<uint32_t>(i), entry.directory});
+                rows.push_back({std::wstring(relative), path, i, entry.directory});
             continue;
         }
         const auto slash = relative.find(L'\\');
         if (slash != std::wstring_view::npos || entry.directory) {
             auto name = std::wstring(relative.substr(0, slash));
             auto full = prefix + name;
+            // Sorted paths make each descendant range contiguous. A normal
+            // directory view needs one folder row, not every descendant.
+            // Search deliberately visits every candidate within its scope.
+            if (slash != std::wstring_view::npos)
+                position += archive.range(full + L"\\").size() - 1;
             auto [it, inserted] = folders.try_emplace(full, rows.size());
             if (inserted)
                 rows.push_back({std::move(name), std::move(full), std::nullopt, true});
             if (slash == std::wstring_view::npos)
-                rows[it->second].index = static_cast<uint32_t>(i);
+                rows[it->second].index = i;
         } else
-            rows.push_back({std::wstring(relative), std::move(path), static_cast<uint32_t>(i), false});
+            rows.push_back({std::wstring(relative), path, i, false});
     }
-    if (options.progress)
+    if (options.progress) {
+        if (options.progress->cancel)
+            throw std::runtime_error("Cancelled");
+        options.progress->completed = candidates.size();
         options.progress->begin(Phase::listing);
-    std::ranges::stable_sort(rows, [&](const BrowserRow& a, const BrowserRow& b) {
+    }
+    std::ranges::sort(rows, [&](const BrowserRow& a, const BrowserRow& b) {
         if (options.progress && options.progress->cancel)
             throw std::runtime_error("Cancelled");
         if (a.directory != b.directory)
@@ -112,36 +152,50 @@ std::vector<BrowserRow> browse(std::span<const Entry> entries, const BrowserOpti
             return a.index < b.index;
         return options.descending ? order > 0 : order < 0;
     });
+    if (options.progress && options.progress->cancel)
+        throw std::runtime_error("Cancelled");
     return rows;
 }
-std::vector<uint32_t> selected_indices(std::span<const Entry> entries, std::span<const BrowserRow> selection) {
+std::vector<uint32_t> selected_indices(const ArchiveIndex& archive, std::span<const BrowserRow> selection) {
+    const auto entries = archive.entries();
     std::set<std::wstring, std::less<>> directories;
-    std::set<uint32_t> result;
+    std::vector<uint32_t> result;
     for (const auto& row : selection) {
-        if (row.index)
-            result.insert(*row.index);
+        if (row.index) {
+            if (*row.index >= entries.size())
+                throw std::invalid_argument("Invalid archive selection");
+            result.push_back(*row.index);
+        }
         if (row.directory)
             directories.insert(row.path);
     }
-    if (!directories.empty())
-        for (size_t i = 0; i < entries.size(); ++i) {
-            auto path = archive_path(entries[i].path);
-            if (entries[i].directory && directories.contains(path)) {
-                result.insert(static_cast<uint32_t>(i));
-                continue;
+    for (const auto& directory : directories) {
+        // A selected ancestor already contributes the entire subtree.
+        bool covered = false;
+        for (auto parent = parent_directory(directory); !parent.empty(); parent = parent_directory(parent))
+            if (directories.contains(parent)) {
+                covered = true;
+                break;
             }
-            auto parent = parent_directory(path);
-            while (!parent.empty()) {
-                if (directories.contains(parent)) {
-                    result.insert(static_cast<uint32_t>(i));
-                    break;
-                }
-                parent = parent_directory(parent);
-            }
+        if (covered)
+            continue;
+        for (auto i : archive.range(directory)) {
+            if (archive.path(i) != directory)
+                break;
+            if (entries[i].directory)
+                result.push_back(i);
         }
-    return {result.begin(), result.end()};
+        if (!directory.empty()) {
+            const auto descendants = archive.range(directory + L"\\");
+            result.insert(result.end(), descendants.begin(), descendants.end());
+        }
+    }
+    std::ranges::sort(result);
+    result.erase(std::unique(result.begin(), result.end()), result.end());
+    return result;
 }
-std::vector<RenameEntry> rename_entries(std::span<const Entry> entries, const BrowserRow& row, std::wstring_view leaf) {
+std::vector<RenameEntry> rename_entries(const ArchiveIndex& archive, const BrowserRow& row, std::wstring_view leaf) {
+    const auto entries = archive.entries();
     auto name = safe_relative(std::wstring(leaf));
     if (name.has_parent_path())
         throw std::invalid_argument("Enter a single file or folder name");
@@ -153,26 +207,22 @@ std::vector<RenameEntry> rename_entries(std::span<const Entry> entries, const Br
         result.push_back({*row.index, std::move(target)});
         return result;
     }
-    // An implicit directory has no index; a path boundary includes its descendants.
-    const auto prefix = row.path + L"\\";
-    const auto targetPrefix = target + L"\\";
     if (row.path != target) {
-        for (const auto& entry : entries) {
-            auto path = archive_path(entry.path);
-            if (path == target || path.starts_with(targetPrefix))
-                throw std::invalid_argument("Rename target directory already exists");
-        }
+        const auto same = archive.range(target);
+        if ((!same.empty() && archive.path(same.front()) == target) || !archive.range(target + L"\\").empty())
+            throw std::invalid_argument("Rename target directory already exists");
     }
-    for (size_t i = 0; i < entries.size(); ++i) {
-        auto path = archive_path(entries[i].path);
-        if (path == row.path && entries[i].directory)
-            result.push_back({static_cast<uint32_t>(i), target});
-        else if (path.starts_with(prefix))
-            result.push_back({static_cast<uint32_t>(i), target + path.substr(row.path.size())});
+    for (auto i : archive.range(row.path)) {
+        if (archive.path(i) != row.path)
+            break;
+        if (entries[i].directory)
+            result.push_back({i, target});
     }
+    for (auto i : archive.range(row.path + L"\\"))
+        result.push_back({i, target + archive.path(i).substr(row.path.size())});
     if (result.empty())
         throw std::invalid_argument("No archive entries selected");
+    std::ranges::sort(result, {}, &RenameEntry::index);
     return result;
 }
-
 }

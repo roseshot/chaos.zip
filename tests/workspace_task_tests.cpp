@@ -16,15 +16,17 @@ void workspace_and_tasks() {
     tabs.active().pageStart = 10;
     tabs.active().sortColumn = 3;
     tabs.active().descending = true;
-    tabs.active().entries.push_back(Entry{L"folder/file.txt", 123});
+    tabs.active().contents = ArchiveIndex({Entry{L"folder/file.txt", 123}});
+    require(tabs.active().contents.range(L"folder\\").size() == 1);
     tabs.append();
-    require(tabs.count() == 2 && tabs.active_index() == 1 && tabs.active().entries.empty());
+    require(tabs.count() == 2 && tabs.active_index() == 1 && tabs.active().contents.entries().empty());
     tabs.active().current = L"second.zip";
     require(tabs.select(0));
     require(!tabs.select(0) && !tabs.select(99));
     require(tabs.active().current == L"first.7z" && tabs.active().query == L"query" &&
             tabs.active().directory == L"folder" && tabs.active().pageStart == 10 && tabs.active().sortColumn == 3 &&
-            tabs.active().descending && tabs.active().entries.front().size == 123);
+            tabs.active().descending && tabs.active().contents.entries().front().size == 123);
+    require(tabs.active().contents.range(L"folder\\").size() == 1);
     tabs.append();
     require(tabs.count() == 3 && tabs.view(1).current == L"second.zip");
     tabs.close_active();
@@ -38,6 +40,7 @@ void workspace_and_tasks() {
     require(tabs.count() == 1 && tabs.active().current == L"second.zip" && !fs::exists(temp));
     tabs.close_active();
     require(tabs.count() == 1 && tabs.active().current.empty());
+    require(tabs.active().contents.entries().empty() && tabs.active().contents.range(L"folder").empty());
 
     model::Task task;
     int result = 0;

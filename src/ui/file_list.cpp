@@ -7,8 +7,8 @@ std::wstring cell_text(const State& s, size_t index, int column) {
     if (index >= s.workspace.active().rows.size())
         return {};
     const auto& row = s.workspace.active().rows[index];
-    const Entry* e = row.index && *row.index < s.workspace.active().entries.size()
-                         ? &s.workspace.active().entries[*row.index]
+    const Entry* e = row.index && *row.index < s.workspace.active().contents.entries().size()
+                         ? &s.workspace.active().contents.entries()[*row.index]
                          : nullptr;
     switch (column) {
     case 0:

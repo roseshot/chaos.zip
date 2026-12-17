@@ -10,7 +10,7 @@ struct PendingResult {
     fs::path pendingExternal;
     std::optional<model::ExternalCopy> pendingExternalCopy;
     enum class Transition { none, normal, nested, parent } transition = Transition::none;
-    std::vector<Entry> pending;
+    ArchiveIndex pendingContents;
     std::vector<BrowserRow> pendingRows;
     bool pendingView = false;
     std::wstring viewDirectory, viewQuery;

@@ -420,3 +420,15 @@ available in their original diagnostic language. Date/time follows Windows regio
 settings. Archive paths, format names, configuration keys and IEC/SI symbols are
 not translated. Re-register optional Explorer integration to update its labels.
 No language files or runtime dependencies are required alongside the executable.
+
+### Indexed archive browsing
+
+Each open tab owns an immutable, case-sensitive normalized path index alongside
+its original engine-order entry metadata. Opening or refreshing builds the index
+on the existing cancellable background worker. Directory navigation skips entire
+unexpanded subtrees; scoped recursive search, directory selections and directory
+renames only traverse matching path ranges. Search remains ordinal
+case-insensitive and engine indices, original names and extraction validation
+remain unchanged. The index is released with its tab and replaced only when the
+new listing is successfully built. Global recursive search still visits every
+entry; there is no fixed entry-count limit imposed by the index.

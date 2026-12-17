@@ -430,7 +430,7 @@ void roundtrip() {
     require(fs::exists(selectedOut / L"folder" / L"child.txt") && !fs::exists(selectedOut / L"folder" / L"empty"));
     // A drag from inside a folder exports just the selected leaf, whereas
     // dragging the folder exports its whole subtree, including empty folders.
-    const auto exportEntries = list(arc, p);
+    const ArchiveIndex exportEntries(list(arc, p), &p);
     const auto rootRows = browse(exportEntries);
     const auto folderRow =
         std::ranges::find_if(rootRows, [](const BrowserRow& row) { return row.directory && row.path == L"folder"; });
@@ -626,8 +626,9 @@ void roundtrip() {
         edit(editable, {}, p, EditOptions{.remove = remove});
         auto remaining = list(editable, p);
         require(remaining.size() == 1 && remaining.front().path.ends_with(L"added.txt"));
-        auto rootView = browse(remaining);
-        auto rename = rename_entries(remaining, rootView.front(), L"renamed");
+        const ArchiveIndex remainingIndex(remaining, &p);
+        auto rootView = browse(remainingIndex);
+        auto rename = rename_entries(remainingIndex, rootView.front(), L"renamed");
         edit(editable, {}, p, EditOptions{.rename = rename});
         remaining = list(editable, p);
         require(remaining.size() == 1 && archive_path(remaining.front().path) == L"renamed\\added.txt");

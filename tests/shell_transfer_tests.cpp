@@ -23,14 +23,15 @@ void shell_transfer() {
         {L"folder/a.txt", 3}, {L"folder/sub/b.txt", 4}, {L"folder-other/c.txt", 5}, {L"empty", 0, true}};
     const std::vector<BrowserRow> chosen{
         {L"folder", L"folder", {}, true}, {L"a.txt", L"folder\\a.txt", 0, false}, {L"empty", L"empty", 3, true}};
-    auto plan = model::export_plan(entries, chosen);
+    const ArchiveIndex index(entries);
+    auto plan = model::export_plan(index, chosen);
     require(plan.indices == std::vector<uint32_t>{0, 1, 3});
     require(plan.roots.size() == 2 && plan.roots[0] == L"empty" && plan.roots[1] == L"folder");
     bool rejected = false;
     try {
         const std::array unsafe{Entry{L"../outside.txt", 1}};
         const std::array row{BrowserRow{L"outside.txt", L"..\\outside.txt", 0, false}};
-        (void)model::export_plan(unsafe, row);
+        (void)model::export_plan(ArchiveIndex(std::vector<Entry>(unsafe.begin(), unsafe.end())), row);
     } catch (...) {
         rejected = true;
     }

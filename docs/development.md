@@ -22,7 +22,7 @@ Use direct main commits with Conventional Commits. No PR or new branch is
 required; CI does not upload/download Actions artifacts. C++26 and direct
 official 7-Zip interfaces remain the baseline.
 
-Large-file batch: streaming cancellation and byte counters, advisory disk/RAM telemetry, engine-native resource options, background view construction, and sparse 64-bit seek regression tests. Full payload benchmarks, volume creation, shared signature scanning, and on-demand metadata storage remain follow-up work.
+Large-file batch: streaming cancellation and byte counters, advisory disk/RAM telemetry, engine-native resource options, background view construction, and sparse 64-bit seek regression tests. Full payload benchmarks, shared signature scanning, and on-demand metadata storage remain follow-up work. Generic numbered volume creation is implemented.
 
 Prioritize complete everyday archive workflows before optional resource tuning,
 advanced visualization or shell integration. Basic interactions batch: rename,
@@ -111,3 +111,13 @@ rollback. The same editing commands and revision checks operate on standalone
 and numbered archives. Tests cover raw/joined views, changed/missing parts,
 locked-volume rollback, growth/shrink, payload roundtrip and encrypted edits.
 Format-specific volume rewriting and multi-password editing remain open.
+
+Indexed archive browsing batch: immutable per-tab path index, sorted ordinal
+prefix ranges, subtree skipping in ordinary directory views, scoped recursive
+search, indexed directory selection/rename and drag export, cancellation and
+revision checks before publication. Original engine-order entries and indices
+remain authoritative. Regression coverage includes 100,007 entries, overlapping
+selections, path-prefix boundaries, explicit/implicit folders, case-distinct
+names, mixed separators, cancellation and tab ownership. The index retains
+normalized path strings in memory; deferred engine metadata and whole-archive
+search acceleration are independent follow-up work.

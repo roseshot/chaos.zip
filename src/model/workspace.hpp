@@ -32,7 +32,7 @@ struct ArchiveView {
     std::vector<ParentArchive> parents;
     std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
     std::optional<ExternalCopy> externalCopy;
-    std::vector<Entry> entries;
+    ArchiveIndex contents;
     std::vector<BrowserRow> rows;
     std::wstring directory, query, currentFormat;
     ArchiveRevision currentRevision{};
