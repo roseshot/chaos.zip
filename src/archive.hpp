@@ -94,6 +94,10 @@ struct RenameEntry {
     uint32_t index;
     std::wstring path;
 };
+struct Replacement {
+    uint32_t index;
+    fs::path disk;
+};
 struct EditOptions {
     std::wstring directory;
     std::span<const uint32_t> remove{};
@@ -101,6 +105,8 @@ struct EditOptions {
     std::wstring format;
     std::span<const RenameEntry> rename{};
     std::span<const std::wstring> folders{}; // Full archive-relative paths.
+    std::span<const Replacement> replacements{};
+    PasswordPrompt password{};
 };
 void edit(const fs::path&, std::span<const fs::path> additions, Progress&, const EditOptions& = {});
 [[nodiscard]] fs::path safe_relative(std::wstring name);

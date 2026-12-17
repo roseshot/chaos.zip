@@ -7,8 +7,8 @@ release or merge gate.
 1. Archive operations: format handling, creation and extraction options,
    encryption/passwords, selected operations, updates, multi-volume handling,
    metadata and safe file semantics. This batch is underway: 7z/ZIP creation,
-   password callbacks, compression levels, selected extraction, staged unencrypted
-   7z/ZIP updates, dynamic upstream format discovery/creation, content-first detection and tests. Multi-volume and encrypted editing remain open.
+   password callbacks, compression levels, selected extraction, staged
+   7z/ZIP updates, dynamic upstream format discovery/creation, content-first detection and tests. Multi-volume and multi-password editing remain open.
 2. Native experience: directory navigation, recursive search, sorting and selection
    are implemented in the current batch; remaining work includes tabs,
    Fluent visuals, keyboard access, accessibility, DPI and background tasks.
@@ -33,7 +33,7 @@ parent navigation, timestamp and ordinary attribute preservation, regression tes
 
 Basic archive batch: generic numbered volume creation, upstream seekable split
 reading, method strings and solid mode, roundtrip and conflict tests. Updating
-existing split sets and encrypted archives, and Explorer drag-out remain open.
+existing split sets and Explorer drag-out remain open.
 
 Appearance batch: installed fonts, independent point sizes, Latin/digit/CJK runs,
 OpenType features, DPI/text-scale changes, theme preference, portable persistence
@@ -49,3 +49,8 @@ Unify appearance and hotkey preferences under one portable UTF-8 INI and one
 shared persistence API. Use the current configuration format only; missing
 settings use defaults. Breaking changes do not require compatibility or conversion
 layers during initial development. Test cross-section preservation and reset.
+
+Archive editing batch: single-password 7z/ZIP updates, encrypted source and staged
+result authentication, explicit entry replacement and external file writeback with
+archive revision checks. Multi-password updates, multi-volume updates, and shell
+drag-out remain follow-up work.

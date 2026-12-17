@@ -65,12 +65,13 @@ enum {
     OpenNested,
     Appearance,
     HotkeySettings,
-    ActivateEntry
+    ActivateEntry,
+    WriteBack
 };
 constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,      Remove,     Extract,        ExtractSelected, ExtractAll, Test,
     Cancel,    Rename,     NewFolder,    Refresh,  Up,         ActivateEntry,  SelectAll,       CopyPaths,  Properties,
-    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp};
+    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp, WriteBack};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -89,6 +90,12 @@ void check_revision(const fs::path& path, const Revision& expected) {
 struct ParentArchive {
     fs::path path;
     std::wstring format, directory, query;
+};
+struct ExternalCopy {
+    fs::path archive, disk;
+    Revision archiveRevision;
+    uint32_t index{};
+    std::wstring entryPath, format;
 };
 struct TemporaryDirectory {
     fs::path path;
@@ -127,6 +134,7 @@ struct State {
     std::vector<std::unique_ptr<TemporaryDirectory>> nestedTemps;
     std::unique_ptr<TemporaryDirectory> pendingTemp;
     fs::path pendingExternal;
+    std::optional<ExternalCopy> externalCopy, pendingExternalCopy;
     enum class Transition { none, normal, nested, parent } transition = Transition::none;
     std::vector<Entry> entries, pending;
     std::vector<BrowserRow> rows, pendingRows;
@@ -702,6 +710,25 @@ PasswordPrompt prompt_for(HWND owner) {
         return value;
     };
 }
+// Share one in-memory credential between the edit and subsequent listing.
+PasswordPrompt operation_password(HWND owner) {
+    struct Cache {
+        std::optional<std::wstring> value;
+        bool requested = false;
+        ~Cache() {
+            if (value && !value->empty())
+                SecureZeroMemory(value->data(), value->size() * sizeof(wchar_t));
+        }
+    };
+    auto cache = std::make_shared<Cache>();
+    return [owner, cache] {
+        if (!cache->requested) {
+            cache->requested = true;
+            cache->value = prompt_for(owner)();
+        }
+        return cache->value;
+    };
+}
 struct CreateDialog {
     std::vector<FormatInfo> formats;
     CreateOptions options;
@@ -1025,6 +1052,10 @@ void controls(State& s) {
         EnableMenuItem(s.menu, PreviousPage, MF_BYCOMMAND | (!s.busy && s.pageStart > 0 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, NextPage,
                        MF_BYCOMMAND | (!s.busy && s.pageStart + pageSize < s.rows.size() ? MF_ENABLED : MF_GRAYED));
+        const bool writeBack = !s.busy && opened && s.parents.empty() && s.externalCopy &&
+                               s.externalCopy->archive == s.current &&
+                               s.externalCopy->archiveRevision == s.currentRevision;
+        EnableMenuItem(s.menu, WriteBack, MF_BYCOMMAND | (writeBack ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, Cancel, MF_BYCOMMAND | (s.busy ? MF_ENABLED : MF_GRAYED));
         DrawMenuBar(s.hwnd);
     }
@@ -1067,6 +1098,7 @@ void start(State& s, std::wstring text, Job job) {
     s.pendingView = false;
     s.pendingTemp.reset();
     s.pendingExternal.clear();
+    s.pendingExternalCopy.reset();
     s.transition = State::Transition::none;
     s.busy = true;
     s.message = std::move(text);
@@ -1181,7 +1213,7 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
     if (!nested &&
         MessageBoxW(
             s.hwnd,
-            L"Open a temporary copy using the Windows associated application? Files from an untrusted archive may be unsafe. Changes are not written back.",
+            L"Open a temporary copy using the Windows associated application? Files from an untrusted archive may be unsafe. Changes are saved to the archive only by an explicit Write back command.",
             L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
     auto relative = safe_relative(s.entries[*row.index].path);
@@ -1206,8 +1238,11 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
               if (nested) {
                   load_pending(s, file, ReadOptions{.password = prompt_for(s.hwnd)});
                   s.transition = State::Transition::nested;
-              } else
+              } else {
+                  if (s.parents.empty())
+                      s.pendingExternalCopy = ExternalCopy{source, file, stamp, index, s.entries[index].path, format};
                   s.pendingExternal = std::move(file);
+              }
               s.pendingTemp = std::move(temp);
           });
 }
@@ -1274,9 +1309,11 @@ void add_from(State& s, std::vector<fs::path> files) {
           [&s, source, stamp, directory = std::move(directory), files = std::move(files), conflict,
            format = std::move(format)] {
               check_revision(source, stamp);
+              auto password = operation_password(s.hwnd);
               chaoszip::edit(source, files, s.progress,
-                             EditOptions{.directory = directory, .conflict = conflict, .format = format});
-              load_pending(s, source, ReadOptions{.format = format});
+                             EditOptions{.directory = directory, .conflict = conflict, .format = format,
+                                         .password = password});
+              load_pending(s, source, ReadOptions{.password = password, .format = format});
           });
 }
 std::wstring display_time(uint64_t ticks) {
@@ -1607,7 +1644,10 @@ bool dispatch_shortcut(State& s, const MSG& message) {
     if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
         s.current.empty())
         return false;
-    if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder))
+    if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
+        return false;
+    if (id == WriteBack && (!s.externalCopy || s.externalCopy->archive != s.current ||
+                           s.externalCopy->archiveRevision != s.currentRevision))
         return false;
     // Consume repeats so one held key cannot reopen modal dialogs or repeat deletion.
     if ((message.lParam & (static_cast<LPARAM>(1) << 30)) == 0)
@@ -1642,6 +1682,28 @@ void command(State& s, int id) {
     }
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder))
         return;
+    if (id == WriteBack) {
+        if (!s.externalCopy || !s.parents.empty() || s.current != s.externalCopy->archive ||
+            s.currentRevision != s.externalCopy->archiveRevision)
+            throw std::runtime_error("The original archive has changed or is not open. The external copy is retained.");
+        auto copy = *s.externalCopy;
+        if (copy.index >= s.entries.size() || s.entries[copy.index].path != copy.entryPath)
+            throw std::runtime_error("The original entry is no longer available");
+        auto question = std::format(L"Replace {} with the contents of {}?\nSave the file in the external application before continuing.",
+                                    copy.entryPath, copy.disk.wstring());
+        if (MessageBoxW(s.hwnd, question.c_str(), L"Write back external file",
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            return;
+        start(s, L"Updating archive", [&s, copy = std::move(copy)] {
+            check_revision(copy.archive, copy.archiveRevision);
+            auto password = operation_password(s.hwnd);
+            const std::array replacements{Replacement{copy.index, copy.disk}};
+            chaoszip::edit(copy.archive, {}, s.progress,
+                           EditOptions{.format = copy.format, .replacements = replacements, .password = password});
+            load_pending(s, copy.archive, ReadOptions{.password = password, .format = copy.format});
+        });
+        return;
+    }
     if (id == OpenEntry || id == OpenNested) {
         auto rows = selected_rows(s);
         if (rows.size() == 1)
@@ -1706,8 +1768,9 @@ void command(State& s, int id) {
         start(s, L"Updating archive", [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
             check_revision(source, stamp);
             auto renames = rename_entries(s.entries, row, name);
-            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .rename = renames});
-            load_pending(s, source, ReadOptions{.format = format});
+            auto password = operation_password(s.hwnd);
+            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .rename = renames, .password = password});
+            load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
         return;
     }
@@ -1722,8 +1785,9 @@ void command(State& s, int id) {
         start(s, L"Updating archive", [&s, source, stamp, format, path = std::move(path)] {
             check_revision(source, stamp);
             const std::array folders{path};
-            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .folders = folders});
-            load_pending(s, source, ReadOptions{.format = format});
+            auto password = operation_password(s.hwnd);
+            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .folders = folders, .password = password});
+            load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
         return;
     }
@@ -1832,8 +1896,9 @@ void command(State& s, int id) {
         auto format = s.currentFormat;
         start(s, L"Updating archive", [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
             check_revision(source, stamp);
-            chaoszip::edit(source, {}, s.progress, EditOptions{.remove = indices, .format = format});
-            load_pending(s, source, ReadOptions{.format = format});
+            auto password = operation_password(s.hwnd);
+            chaoszip::edit(source, {}, s.progress, EditOptions{.remove = indices, .format = format, .password = password});
+            load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
     }
     if ((id == Extract || id == ExtractSelected || id == ExtractAll) && !s.current.empty()) {
@@ -1959,6 +2024,7 @@ HMENU make_menu() {
     AppendMenuW(edit, MF_STRING, ActivateEntry, L"Activate focused entry");
     AppendMenuW(edit, MF_STRING, OpenEntry, L"Open entry in associated app...");
     AppendMenuW(edit, MF_STRING, OpenNested, L"Open entry as archive");
+    AppendMenuW(edit, MF_STRING, WriteBack, L"Write back last opened file...");
     AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(edit, MF_STRING, Add, L"&Add files or folders...");
     AppendMenuW(edit, MF_STRING, NewFolder, L"New &folder...\tCtrl+Shift+N");
@@ -2426,6 +2492,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         if (ShellExecuteExW(&launch)) {
                             auto message = L"Temporary copy retained at " + s->pendingTemp->path.wstring();
                             s->pendingTemp->path.clear();
+                            if (s->pendingExternalCopy)
+                                s->externalCopy = std::move(s->pendingExternalCopy);
                             SetWindowTextW(s->status, message.c_str());
                         } else
                             MessageBoxW(hwnd, L"Windows could not open the extracted file.", L"chaos.zip",
@@ -2438,11 +2506,13 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 s->pendingTemp.reset();
                 s->pendingExternal.clear();
+                s->pendingExternalCopy.reset();
             } else {
                 s->pending.clear();
                 s->pendingRows.clear();
                 s->pendingTemp.reset();
                 s->pendingExternal.clear();
+                s->pendingExternalCopy.reset();
                 s->resetting = true;
                 SetWindowTextW(s->search, s->query.c_str());
                 s->resetting = false;

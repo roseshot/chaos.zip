@@ -62,8 +62,8 @@ Raw single-stream names fall back to the archive name. The volume callback suppo
 engine-requested sibling volume files; it refuses traversal and reparse targets.
 Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
 options are not inferred from the presence of ISetProperties.
-It does not yet support updating multi-volume archives, encrypted archive updates, advanced codec settings,
-shell registration, or full filesystem metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
+It does not yet support updating multi-volume archives, multi-password archive updates,
+shell registration, or full filesystem metadata restoration. Ordinary standalone 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
 an update succeeds. Existing entries are copied by the engine, not unpacked to disk.
@@ -132,12 +132,12 @@ Native menus, context menus and keyboard shortcuts expose open/create/close,
 refresh, add, rename, new folder, remove, extract selected/all, test, copy paths,
 and properties. Mixed file/folder drag-and-drop offers create or add (and open
 for a single file). Rename and empty-folder creation use staged 7z/ZIP updates;
-implicit folder renames update all descendants. Existing encrypted and multi-volume
-archives remain read-only for edits. No automatic execution of archive entries. Double-clicking a file offers opening a
+implicit folder renames update all descendants. Existing multi-volume archives remain read-only for edits. No automatic execution of archive entries. Double-clicking a file offers opening a
 separate temporary copy in the Windows associated application after confirmation.
 Temporary external copies are marked with Internet-zone information when supported
-and retained after launch (external applications may still use them). Changes are not
-written back; users may remove the displayed temporary directory when finished.
+and retained after launch (external applications may still use them). Use Edit → Write back last opened file after saving in the external application;
+this explicitly replaces the original entry only if the archive revision is unchanged.
+The temporary copy is retained; users may remove it when finished.
 Open as nested archive uses a temporary copy and a read-only nested view; Up or
 Close returns to the parent archive. Nested temporary directories are cleaned up
 when leaving the nested view or on normal application exit.
@@ -190,7 +190,7 @@ if that directory is read-only, settings apply for the session with a warning.
 View → Keyboard shortcuts allows recording Ctrl/Shift/Alt and ordinary virtual
 keys, clearing individual bindings, explicitly reassigning a conflicting chord,
 restoring defaults, and applying changes immediately. Menu labels follow the
-active bindings. The 25 commands use stable identifiers in the `[hotkeys]` section of
+active bindings. The 26 commands use stable identifiers in the `[hotkeys]` section of
 `chaoszip.ini` beside the executable. Text-editing shortcuts and IME
 input retain priority; list-only commands are active in the archive list.
 Windows-reserved shortcuts and global/background registration are not supported.
@@ -223,3 +223,16 @@ The [Code formatting workflow](.github/workflows/format.yml) automatically
 formats tracked first-party C++ code with the pinned clang-format version
 and commits changes to main. It can also be run manually from Actions.
 See [C++ style](docs/cpp-style.md) for the shared formatting rules.
+
+### Encrypted archive updates
+
+Standalone 7z and ZIP archives can be edited using a single password. The engine
+authenticates the original archive before updating and tests the staged result
+before publishing it. Header encryption is preserved for 7z; new/replacement
+nonempty payloads in encrypted archives are encrypted, with ZIP AES256 for new
+ZIP payloads. Existing nonempty entries must retain their encryption flags.
+Multi-password archives and encryption changes the engine cannot preserve are
+not published. These checks require additional full decode passes for encrypted
+updates. External writeback is explicit and applies to the last opened regular
+file from an unchanged top-level archive; it is not automatic monitoring or a
+persistent edit session. Nested and multi-volume edits remain unsupported.

@@ -1087,6 +1087,7 @@ struct Input {
     UInt32 old = newItem;
     bool renamed = false;
     Metadata metadata{};
+    bool encrypted = false;
 };
 struct NameLess {
     bool operator()(const std::wstring& a, const std::wstring& b) const {
@@ -1141,11 +1142,9 @@ std::vector<Input> collect_inputs(const fs::path& dest, std::span<const fs::path
     }
     return files;
 }
-void verify_editable(Session& s, const fs::path& path, const PasswordContext& password) {
+void verify_editable(Session& s, const fs::path& path) {
     if (s.format != sevenZipId && s.format != zipId)
         throw std::runtime_error("Editing this archive format is not implemented");
-    if (password.requested)
-        throw std::runtime_error("Encrypted archive updates are not implemented");
     if (s.split_archive || (s.volume_callback && s.volume_callback->opened_volume))
         throw std::runtime_error("Multi-volume archive updates are not implemented");
     // Rewriting an embedded archive or an archive with appended data would discard its host.
@@ -1166,22 +1165,35 @@ void verify_editable(Session& s, const fs::path& path, const PasswordContext& pa
         (size.v.vt == VT_UI4 && size.v.ulVal != actual))
         throw std::runtime_error("Editing archives with external or trailing data is not implemented");
 }
-class Update final : public Ref<Update, IArchiveUpdateCallback, &IID_IArchiveUpdateCallback, ICryptoGetTextPassword2> {
+class Update final : public Ref<Update, IArchiveUpdateCallback, &IID_IArchiveUpdateCallback, ICryptoGetTextPassword2,
+                                ICryptoGetTextPassword> {
     std::span<const Input> files_;
     Progress& p_;
     const CreateOptions& options_;
     IInArchive* source_;
+    PasswordContext* password_;
 
 public:
-    Update(std::span<const Input> f, Progress& p, const CreateOptions& options, IInArchive* source = nullptr)
-        : files_(f), p_(p), options_(options), source_(source) {}
+    Update(std::span<const Input> f, Progress& p, const CreateOptions& options, IInArchive* source = nullptr,
+           PasswordContext* password = nullptr)
+        : files_(f), p_(p), options_(options), source_(source), password_(password) {}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out) noexcept override {
+        if (password_)
+            return password_->get(out);
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        return E_ABORT;
+    }
     HRESULT STDMETHODCALLTYPE CryptoGetTextPassword2(Int32* defined, BSTR* out) noexcept override {
         if (!defined || !out)
             return E_POINTER;
-        *defined = options_.password.has_value();
+        *defined = password_ != nullptr || options_.password.has_value();
         *out = nullptr;
         if (p_.cancel)
             return E_ABORT;
+        if (password_)
+            return password_->get(out);
         if (!options_.password)
             return S_OK;
         if (!std::in_range<UINT>(options_.password->size()))
@@ -1566,7 +1578,8 @@ fs::path create(const fs::path& path, std::span<const fs::path> paths, Progress&
     return out.destination;
 }
 void edit(const fs::path& path, std::span<const fs::path> additions, Progress& progress, const EditOptions& options) {
-    if (additions.empty() && options.remove.empty() && options.rename.empty() && options.folders.empty())
+    if (additions.empty() && options.remove.empty() && options.rename.empty() && options.folders.empty() &&
+        options.replacements.empty())
         return;
     const auto dest = fs::absolute(path).lexically_normal();
     if (attributes(dest) == INVALID_FILE_ATTRIBUTES)
@@ -1582,11 +1595,19 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
     const auto originalSize = fs::file_size(dest);
     const auto originalTime = fs::last_write_time(dest);
     StagedFile out(dest, progress);
+    PasswordContext password(options.password, progress);
+    PasswordPrompt reuse = [&password] { return password.value; };
+    bool encryptedArchive = false, encryptedHeaders = false;
+    std::wstring detectedFormat;
+    std::vector<std::pair<std::wstring, bool>> expectedEncryption;
+    struct ReplacementRevision { fs::path disk; uintmax_t size; fs::file_time_type time; };
+    std::vector<ReplacementRevision> replacementRevisions;
     {
-        const PasswordPrompt noPrompt{};
-        PasswordContext password(noPrompt, progress);
         Session session(dest, progress, password, options.format);
-        verify_editable(session, dest, password);
+        verify_editable(session, dest);
+        detectedFormat = session.format_name;
+        encryptedHeaders = session.format == sevenZipId && password.requested && password.value.has_value();
+        encryptedArchive = encryptedHeaders;
         UInt32 count{};
         check(session.arc->GetNumberOfItems(&count), "Count archive items");
         std::set<UInt32> removed;
@@ -1594,6 +1615,23 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             removed.insert(options.remove.begin(), options.remove.end());
         if (!removed.empty() && *removed.rbegin() >= count)
             throw std::runtime_error("Selected item no longer exists");
+        for (const auto& replacement : options.replacements) {
+            if (replacement.index >= count || !removed.insert(replacement.index).second)
+                throw std::runtime_error("Invalid or repeated replacement index");
+            auto old = entry(*session.arc.Get(), replacement.index);
+            if (old.directory)
+                throw std::runtime_error("Cannot replace directory content with a file");
+            const auto attr = attributes(replacement.disk);
+            if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY))
+                throw std::runtime_error("Replacement must be one regular file");
+            replacementRevisions.push_back({replacement.disk, fs::file_size(replacement.disk),
+                                            fs::last_write_time(replacement.disk)});
+            auto files = collect_inputs(dest, std::span{&replacement.disk, size_t{1}}, progress);
+            if (files.size() != 1 || files.front().directory)
+                throw std::runtime_error("Replacement must be one regular file");
+            files.front().name = safe_relative(old.path).wstring();
+            incoming.push_back(std::move(files.front()));
+        }
         std::map<UInt32, std::wstring> renamed;
         for (const auto& item : options.rename) {
             if (item.index >= count || removed.contains(item.index))
@@ -1607,8 +1645,7 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             if (progress.cancel)
                 throw std::runtime_error("Cancelled");
             auto e = entry(*session.arc.Get(), i);
-            if (e.encrypted)
-                throw std::runtime_error("Encrypted archive updates are not implemented");
+            encryptedArchive |= e.encrypted;
             if (removed.contains(i))
                 continue;
             auto name = normalized_name(e.path);
@@ -1618,7 +1655,7 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
                 name = found->second;
             }
             existing[name].push_back(retained.size());
-            retained.push_back({{}, std::move(name), e.size, e.directory, i, changed});
+            retained.push_back({{}, std::move(name), e.size, e.directory, i, changed, {}, e.encrypted});
         }
         // Check only renamed items against the resulting namespace. Other legacy
         // entries are retained without silently normalizing their original names.
@@ -1652,10 +1689,13 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
                         throw std::runtime_error("Rename target directory already exists");
         }
         std::set<size_t> replaced;
+        std::set<std::wstring, NameLess> incomingNames;
         std::vector<Input> accepted;
         for (auto& file : incoming) {
             if (progress.cancel)
                 throw std::runtime_error("Cancelled");
+            if (!incomingNames.insert(file.name).second)
+                throw std::runtime_error("Duplicate incoming archive path");
             // No new file may shadow a parent directory or a subtree.
             auto ancestor = fs::path(file.name).parent_path();
             for (; !ancestor.empty(); ancestor = ancestor.parent_path()) {
@@ -1700,14 +1740,74 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
         check(session.arc->QueryInterface(IID_IOutArchive, reinterpret_cast<void**>(writer.GetAddressOf())),
               "Get archive update interface");
         const CreateOptions defaults{};
+        if (encryptedArchive) {
+            // Authenticate the original payload even when the engine can copy encrypted
+            // blocks without decoding them. Wrong passwords must never publish an update.
+            BSTR supplied{};
+            check(password.get(&supplied), "Password required to edit encrypted archive");
+            if (supplied) {
+                SecureZeroMemory(supplied, SysStringByteLen(supplied));
+                SysFreeString(supplied);
+            }
+            run_extract(dest, {}, progress, true, Conflict::fail,
+                        ReadOptions{.password = reuse, .format = detectedFormat});
+            ComPtr<ISetProperties> properties;
+            check(writer->QueryInterface(IID_ISetProperties, reinterpret_cast<void**>(properties.GetAddressOf())),
+                  "Get encryption settings");
+            Variant value;
+            const wchar_t* key = nullptr;
+            if (session.format == sevenZipId) {
+                key = L"he";
+                value.v.vt = VT_BOOL;
+                value.v.boolVal = encryptedHeaders ? VARIANT_TRUE : VARIANT_FALSE;
+            } else {
+                key = L"em";
+                value.v.vt = VT_BSTR;
+                value.v.bstrVal = SysAllocString(L"AES256");
+                if (!value.v.bstrVal)
+                    throw std::bad_alloc();
+            }
+            check(properties->SetProperties(&key, &value.v, 1), "Preserve archive encryption");
+            for (const auto& item : items)
+                if (!item.directory && item.size)
+                    expectedEncryption.emplace_back(normalized_name(item.name),
+                                                    item.old == newItem || item.encrypted);
+        }
         ComPtr<IArchiveUpdateCallback> cb;
-        cb.Attach(new Update(items, progress, defaults, session.arc.Get()));
+        cb.Attach(new Update(items, progress, defaults, session.arc.Get(), encryptedArchive ? &password : nullptr));
         progress.begin(Phase::coding, ProgressUnit::bytes);
         check(writer->UpdateItems(out.stream.Get(), static_cast<UInt32>(items.size()), cb.Get()), "Update archive");
         // The source stream and writer are released before replacing the original.
     }
     if (progress.cancel)
         throw std::runtime_error("Cancelled");
+    if (encryptedArchive) {
+        out.stream.Reset();
+        bool headerPrompt = false;
+        PasswordPrompt verifyPassword = [&] {
+            headerPrompt = true;
+            return password.value;
+        };
+        auto listing = inspect(out.temporary, progress,
+                               ReadOptions{.password = verifyPassword, .format = detectedFormat});
+        if (!listing.entries.empty() && headerPrompt != encryptedHeaders)
+            throw std::runtime_error("Updated archive changed header encryption; original retained");
+        std::vector<std::pair<std::wstring, bool>> actual;
+        for (const auto& item : listing.entries)
+            if (!item.directory && item.size)
+                actual.emplace_back(normalized_name(item.path), item.encrypted);
+        std::ranges::sort(actual);
+        std::ranges::sort(expectedEncryption);
+        if (actual != expectedEncryption)
+            throw std::runtime_error("Updated archive changed entry encryption; original retained");
+        run_extract(out.temporary, {}, progress, true, Conflict::fail,
+                    ReadOptions{.password = reuse, .format = detectedFormat});
+    }
+    if (progress.cancel)
+        throw std::runtime_error("Cancelled");
+    for (const auto& replacement : replacementRevisions)
+        if (fs::file_size(replacement.disk) != replacement.size || fs::last_write_time(replacement.disk) != replacement.time)
+            throw std::runtime_error("Replacement file changed while updating; save it and try again");
     if (fs::file_size(dest) != originalSize || fs::last_write_time(dest) != originalTime)
         throw std::runtime_error("Archive changed during update; reopen it before continuing");
     progress.begin(Phase::publishing);

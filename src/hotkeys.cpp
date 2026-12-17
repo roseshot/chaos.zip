@@ -31,7 +31,8 @@ constexpr std::array<Command, count> catalog{
      {Action::next_page, "next_page", L"Next page", {}},
      {Action::appearance, "appearance", L"Appearance settings", {}},
      {Action::preferences, "preferences", L"Keyboard shortcuts", {}},
-     {Action::exit_app, "exit_app", L"Exit application", {}}}};
+     {Action::exit_app, "exit_app", L"Exit application", {}},
+     {Action::write_back, "write_back", L"Write back last opened file", {}}}};
 constexpr size_t index(Action action) {
     return static_cast<size_t>(action);
 }
