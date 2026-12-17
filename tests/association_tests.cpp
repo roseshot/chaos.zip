@@ -59,10 +59,14 @@ void shell_associations() {
     require(request && request->action == shell::QuickAction::extract_folder &&
             request->source == std::filesystem::path(L"C:\\archive space\\中文.7z"));
     require(!shell::parse_quick(std::array{L"C:\\a.zip"sv}));
-    for (const auto& args : {std::array{L"--shell-unknown"sv, L"C:\\a.zip"sv},
-                             std::array{L"--shell-compress-7z"sv, L"relative.txt"sv}}) {
+    for (const auto& args :
+         {std::array{L"--shell-unknown"sv, L"C:\\a.zip"sv}, std::array{L"--shell-compress-7z"sv, L"relative.txt"sv}}) {
         bool rejected = false;
-        try { (void)shell::parse_quick(args); } catch (...) { rejected = true; }
+        try {
+            (void)shell::parse_quick(args);
+        } catch (...) {
+            rejected = true;
+        }
         require(rejected);
     }
     IsolatedRegistry test;
@@ -96,8 +100,8 @@ void shell_associations() {
     require(registered.quick_compress);
     require(test.equals(L"Software\\Classes\\SystemFileAssociations\\.zip\\shell\\chaoszip.ExtractHere\\command",
                         nullptr, L"\"C:\\Portable Folder\\chaos.zip.exe\" --shell-extract-here \"%1\""));
-    require(test.equals(L"Software\\Classes\\*\\shell\\chaoszip.Compress7z\\command",
-                        nullptr, L"\"C:\\Portable Folder\\chaos.zip.exe\" --shell-compress-7z \"%1\""));
+    require(test.equals(L"Software\\Classes\\*\\shell\\chaoszip.Compress7z\\command", nullptr,
+                        L"\"C:\\Portable Folder\\chaos.zip.exe\" --shell-compress-7z \"%1\""));
     require(test.exists(L"Software\\Classes\\Directory\\shell\\chaoszip.CompressZip"));
     const std::array<std::wstring, 1> next{L".tar"};
     const std::filesystem::path moved = L"C:\\New Location\\chaos.zip.exe";

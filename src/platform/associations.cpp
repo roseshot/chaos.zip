@@ -93,8 +93,8 @@ std::wstring verb(const std::wstring& ext, std::wstring_view name = L"chaoszip.O
 std::wstring compress_verb(std::wstring_view type, std::wstring_view name) {
     return std::wstring(classes) + std::wstring(type) + L"\\shell\\" + std::wstring(name);
 }
-void write_verb(HKEY root, const std::wstring& path, const std::wstring& label,
-                const std::wstring& icon, const std::wstring& command) {
+void write_verb(HKEY root, const std::wstring& path, const std::wstring& label, const std::wstring& icon,
+                const std::wstring& command) {
     put(root, path, L"MUIVerb", label);
     put(root, path, L"Icon", icon);
     put(root, path, L"MultiSelectModel", L"Single");
@@ -159,7 +159,8 @@ Registration registered(HKEY root) {
     return {read(root, metadata, L"Executable"), normalize_extensions(split(read(root, metadata, L"Extensions"))),
             read(root, metadata, L"QuickCompress") == L"1"};
 }
-void register_types(const std::filesystem::path& executable, std::span<const std::wstring> extensions, HKEY root, bool quick_compress) {
+void register_types(const std::filesystem::path& executable, std::span<const std::wstring> extensions, HKEY root,
+                    bool quick_compress) {
     if (!executable.is_absolute() || executable.native().find(L'"') != std::wstring::npos ||
         executable.native().find(L'\0') != std::wstring::npos)
         throw std::invalid_argument("Invalid executable path");
@@ -206,7 +207,8 @@ void register_types(const std::filesystem::path& executable, std::span<const std
             write_verb(root, compress_verb(type, L"chaoszip.CompressZip"), L"chaos.zip - Compress to ZIP", icon,
                        action_command(QuickAction::compress_zip));
         }
-    } else remove_compression(root);
+    } else
+        remove_compression(root);
     put(root, metadata, L"QuickCompress", quick_compress ? L"1" : L"0");
     put(root, registeredApps, appName, capabilities);
     put(root, metadata, L"Extensions", joined(selected));

@@ -99,7 +99,8 @@ INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                 return TRUE;
             try {
                 shell::register_types(dialog->state.executable, selected, HKEY_CURRENT_USER,
-                    dialog->quickWriters && IsDlgButtonChecked(hwnd, IDC_SHELL_COMPRESS) == BST_CHECKED);
+                                      dialog->quickWriters &&
+                                          IsDlgButtonChecked(hwnd, IDC_SHELL_COMPRESS) == BST_CHECKED);
             } catch (...) {
                 shell::notify_associations();
                 throw;

@@ -61,7 +61,8 @@ int run(HINSTANCE instance, int show) {
         if (s.executable.empty())
             throw std::runtime_error("Cannot locate executable");
         quick = shell::startup_quick();
-        if (!quick) request = startup_request();
+        if (!quick)
+            request = startup_request();
         s.singleInstance = !quick && s.settings.values().single_instance;
         if (s.singleInstance) {
             s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
@@ -113,8 +114,9 @@ int run(HINSTANCE instance, int show) {
         MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
                     L"chaos.zip configuration", MB_ICONWARNING);
     if (quick) {
-        try { start_quick_action(s, std::move(*quick)); }
-        catch (const std::exception& e) {
+        try {
+            start_quick_action(s, std::move(*quick));
+        } catch (const std::exception& e) {
             MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
         }
     }
