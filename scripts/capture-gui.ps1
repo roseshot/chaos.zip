@@ -11,6 +11,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'gui/Native.cs')
 [void][ChaosGui]::SetProcessDpiAwarenessContext([IntPtr](-4))
 . (Join-Path $PSScriptRoot 'gui/Capture.ps1')
 . (Join-Path $PSScriptRoot 'gui/SmokeTests.ps1')
+. (Join-Path $PSScriptRoot 'gui/Locales.ps1')
 # Use only a synthetic fixture and a disposable copy of the portable application.
 $work = Join-Path ([IO.Path]::GetTempPath()) ("chaoszip-capture-"+[guid]::NewGuid())
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -30,12 +31,10 @@ try {
     Compress-Archive -Path (Join-Path $fixture '*') -DestinationPath $zip
     $secondZip = Join-Path $work 'second archive 中文.zip'
     Copy-Item $zip $secondZip
-    foreach ($theme in @(@{Id=1;Name='main-light.png';Language='en-US'},
-                         @{Id=2;Name='main-dark.png';Language='en-US'},
-                         @{Id=1;Name='main-zh-Hant.png';Language='zh-Hant';Appearance='外觀';Menu='外觀(A)...';Dialog='appearance-zh-Hant.png'},
-                         @{Id=1;Name='main-ja-JP.png';Language='ja-JP';Appearance='外観';Menu='外観(A)...';Dialog='appearance-ja-JP.png'},
-                         @{Id=1;Name='main-es-ES.png';Language='es-ES';Appearance='Apariencia';Menu='Apariencia...';Dialog='appearance-es-ES.png'},
-                         @{Id=1;Name='main-ar-SA.png';Language='ar-SA';Appearance='المظهر';Menu='المظهر...';Dialog='appearance-ar-SA.png'})) {
+    $themes = @(@{Id=1;Name='main-light.png';Language='en-US';Rtl=$false},
+                @{Id=2;Name='main-dark.png';Language='en-US';Rtl=$false})
+    $themes += @(Get-ChaosLocaleCaptures (Join-Path $PSScriptRoot '..'))
+    foreach ($theme in $themes) {
         $ini = "[general]`nsingle_instance=1`nlanguage=$($theme.Language)`n[appearance]`ntheme=$($theme.Id)`nfollow=0`n"
         [IO.File]::WriteAllText((Join-Path $work 'chaoszip.ini'),$ini,[Text.UTF8Encoding]::new($false))
         $process = Start-Process -FilePath (Join-Path $work 'chaos.zip.exe') -ArgumentList ('"'+$zip+'"') -WorkingDirectory $work -PassThru
@@ -51,7 +50,7 @@ try {
             if ($list -eq [IntPtr]::Zero) { throw 'Archive ListView not found' }
             $tabs = [ChaosGui]::FindWindowEx($main,[IntPtr]::Zero,'SysTabControl32',$null)
             if ($tabs -eq [IntPtr]::Zero) { throw 'Native tabs missing' }
-            $rtl = $theme.Language -eq 'ar-SA'
+            $rtl = $theme.Rtl
             foreach ($control in @($main,$list,$tabs)) {
                 if ([ChaosGui]::IsMirrored($control) -ne $rtl) { throw "Incorrect window layout for $($theme.Language)" }
             }
@@ -63,7 +62,7 @@ try {
             if($width -ge 780 -and $height -ge 450) { [void][ChaosGui]::SetWindowPos($main,[IntPtr]::Zero,20,20,$width,$height,0x40) }
             Save-Window $main $theme.Name
             if ($theme.Language -ne 'en-US') {
-                Show-Dialog $process $main $theme.Menu $theme.Appearance $theme.Dialog
+                Show-Dialog $process $main $theme.Menu $theme.Appearance $theme.Dialog $rtl
             } elseif ($theme.Id -eq 1) {
                 Show-Dialog $process $main 'Appearance...' 'Appearance' 'appearance.png'
                 Show-Dialog $process $main 'Keyboard shortcuts...' 'Keyboard shortcuts' 'hotkeys.png'

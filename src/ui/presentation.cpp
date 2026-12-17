@@ -115,7 +115,28 @@ void layout(State& s) {
     GetClientRect(s.window.hwnd, &r);
     int w = r.right, h = r.bottom, margin = s.render.px(20);
     int usable = std::max(1, w - 2 * margin), gap = std::max(1, s.render.px(8));
-    int columns = std::clamp((usable + gap) / std::max(1, s.render.px(82) + gap), 1, 7);
+    int minimumButton = s.render.px(82);
+    int pageWidth = s.render.px(66);
+    int upMinimum = s.render.px(60);
+    if (HDC dc = GetDC(s.window.hwnd)) {
+        auto previousFont = s.render.uiFont.get() ? SelectObject(dc, s.render.uiFont.get()) : nullptr;
+        const auto measured = [&](HWND control) {
+            const int length = GetWindowTextLengthW(control);
+            std::wstring caption(static_cast<size_t>(length) + 1, L'\0');
+            GetWindowTextW(control, caption.data(), length + 1);
+            SIZE size{};
+            GetTextExtentPoint32W(dc, caption.data(), length, &size);
+            return static_cast<int>(size.cx) + s.render.px(20);
+        };
+        for (auto button : s.window.buttons)
+            minimumButton = std::max(minimumButton, measured(button));
+        pageWidth = std::max({pageWidth, measured(s.window.previous), measured(s.window.next)});
+        upMinimum = std::max(upMinimum, measured(s.window.up));
+        if (previousFont)
+            SelectObject(dc, previousFont);
+        ReleaseDC(s.window.hwnd, dc);
+    }
+    int columns = std::clamp((usable + gap) / std::max(1, minimumButton + gap), 1, 7);
     int buttonWidth = std::max(1, (usable - (columns - 1) * gap) / columns);
     for (int i = 0; i < 7; ++i)
         MoveWindow(s.window.buttons[i], margin + (i % columns) * (buttonWidth + gap),
@@ -125,7 +146,7 @@ void layout(State& s) {
     MoveWindow(s.window.tabBar, margin, navY, usable, s.render.px(32), TRUE);
     navY += s.render.px(38);
     int searchWidth = std::max(1, std::min(s.render.px(220), usable / 3)),
-        upWidth = std::min(s.render.px(60), usable / 4);
+        upWidth = std::min(upMinimum, usable / 4);
     MoveWindow(s.window.up, margin, navY, upWidth, s.render.px(30), TRUE);
     MoveWindow(s.window.address, margin + upWidth + gap, navY, std::max(1, usable - upWidth - searchWidth - 2 * gap),
                s.render.px(30), TRUE);
@@ -144,9 +165,10 @@ void layout(State& s) {
     MoveWindow(s.window.list, margin, top, usable, std::max(1, meterY - top - s.render.px(7)), TRUE);
     MoveWindow(s.window.meter, margin, meterY, usable, s.render.px(5), TRUE);
     MoveWindow(s.window.metrics, margin, metricY, usable, metricHeight, TRUE);
-    MoveWindow(s.window.status, margin, statusY, std::max(1, w - 2 * margin - s.render.px(144)), statusHeight, TRUE);
-    MoveWindow(s.window.previous, w - margin - s.render.px(140), statusY, s.render.px(66), statusHeight, TRUE);
-    MoveWindow(s.window.next, w - margin - s.render.px(70), statusY, s.render.px(66), statusHeight, TRUE);
+    pageWidth = std::min(pageWidth, std::max(1, usable / 3));
+    MoveWindow(s.window.status, margin, statusY, std::max(1, usable - 2 * pageWidth - 2 * gap), statusHeight, TRUE);
+    MoveWindow(s.window.previous, w - margin - 2 * pageWidth - gap, statusY, pageWidth, statusHeight, TRUE);
+    MoveWindow(s.window.next, w - margin - pageWidth, statusY, pageWidth, statusHeight, TRUE);
     ListView_SetColumnWidth(s.window.list, 0, std::max(s.render.px(150), w - 2 * margin - s.render.px(420)));
     ListView_SetColumnWidth(s.window.list, 1, s.render.px(125));
     ListView_SetColumnWidth(s.window.list, 2, s.render.px(75));

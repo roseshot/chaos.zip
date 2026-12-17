@@ -9,8 +9,19 @@
 #include <stdexcept>
 
 namespace chaoszip::i18n {
-enum class Language { en_us, zh_hant, ja_jp, es_es, ar_sa, count };
-enum class Preference { system, en_us, zh_hant, ja_jp, es_es, ar_sa, count };
+enum class Language {
+#define CZ_LOCALE(id, ...) id,
+#include "i18n/locales.inc"
+#undef CZ_LOCALE
+    count
+};
+enum class Preference {
+    system,
+#define CZ_LOCALE(id, ...) id,
+#include "i18n/locales.inc"
+#undef CZ_LOCALE
+    count
+};
 struct Locale {
     Language language;
     Preference preference;
@@ -25,8 +36,8 @@ struct Locale {
 [[nodiscard]] bool rtl() noexcept;
 int message_box(HWND, LPCWSTR, LPCWSTR, UINT);
 enum class Text {
-#define CZ_TEXT(id, ...) id,
-#include "i18n/catalog.inc"
+#define CZ_TEXT(id) id,
+#include "i18n/messages.inc"
 #undef CZ_TEXT
     count
 };

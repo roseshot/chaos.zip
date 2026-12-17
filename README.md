@@ -382,11 +382,35 @@ removes the quick actions as well. No additional configuration file or shell DLL
 
 ### Languages / 國際化
 
-Choose View → Language: Follow Windows, English, 繁體中文, 日本語, Español or العربية.
-The preference is a stable BCP 47 tag (`en-US`, `zh-Hant`, `ja-JP`, `es-ES`, `ar-SA`) or `system`
+Choose View → Language: Follow Windows or one of 20 embedded UI languages:
+
+| Language | Tag | Direction |
+| --- | --- | --- |
+| English | `en-US` | LTR |
+| 繁體中文 | `zh-Hant` | LTR |
+| 日本語 | `ja-JP` | LTR |
+| Español | `es-ES` | LTR |
+| العربية | `ar-SA` | RTL |
+| Français | `fr-FR` | LTR |
+| Deutsch | `de-DE` | LTR |
+| Português (Brasil) | `pt-BR` | LTR |
+| Русский | `ru-RU` | LTR |
+| 한국어 | `ko-KR` | LTR |
+| Italiano | `it-IT` | LTR |
+| Nederlands | `nl-NL` | LTR |
+| Polski | `pl-PL` | LTR |
+| Türkçe | `tr-TR` | LTR |
+| हिन्दी | `hi-IN` | LTR |
+| Bahasa Indonesia | `id-ID` | LTR |
+| Tiếng Việt | `vi-VN` | LTR |
+| ไทย | `th-TH` | LTR |
+| עברית | `he-IL` | RTL |
+| فارسی | `fa-IR` | RTL |
+
+The preference is a stable BCP 47 tag or `system`
 in `[general] language` in the sole `chaoszip.ini`. Restart all windows to apply.
 Windows preferred UI languages are consulted in order; unsupported languages
-fall back to English if no supported preferred language is found. Arabic mirrors the main window,
+fall back to English if no supported preferred language is found. Arabic, Hebrew and Persian mirror the main window,
 native tabs, file list, menus and dialog templates, with RTL reading order. The
 mirrored list uses native rendering to avoid mirrored Direct2D DC issues.
 Archive names and paths are not rewritten. All first-party menus, controls, dialogs, operation

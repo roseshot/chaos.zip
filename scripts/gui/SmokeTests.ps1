@@ -80,11 +80,12 @@ function Test-MultipleInstances([string]$Exe,[string]$Archive,[string]$OtherArch
         }
     }
 }
-function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name) {
+function Show-Dialog($Process,[IntPtr]$Main,[string]$MenuLabel,[string]$Title,[string]$Name,[bool]$Rtl=$false) {
     $command = [ChaosGui]::MenuCommand([ChaosGui]::GetMenu($Main),$MenuLabel)
     if ($command -eq 0 -or $command -eq [uint32]::MaxValue) { throw "Menu command unavailable: $MenuLabel" }
     if (-not [ChaosGui]::PostMessage($Main,0x111,[IntPtr]$command,[IntPtr]::Zero)) { throw "Cannot open $Title" }
     $dialog = Wait-Until { $h=[ChaosGui]::Find($Process.Id,'#32770',$Title); if($h -ne [IntPtr]::Zero){$h} } $Title
+    if ([ChaosGui]::IsMirrored($dialog) -ne $Rtl) { throw "Incorrect dialog direction: $Title" }
     Save-Window $dialog $Name
     [void][ChaosGui]::PostMessage($dialog,0x111,[IntPtr]2,[IntPtr]::Zero)
     [void](Wait-Until { [ChaosGui]::IsWindowEnabled($Main) } "close $Title")

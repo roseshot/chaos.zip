@@ -8,4 +8,4 @@ The PNGs and the single latest portable package in `night/` are published togeth
 
 `shell-integration.png` shows the optional Windows association dialog; the capture does not register file types.
 
-The nightly also captures `main-zh-Hant.png`, `main-ja-JP.png`, `main-es-ES.png`, `main-ar-SA.png`, and the corresponding localized appearance dialogs. Arabic capture verifies mirrored main, tab and list windows. The English captures retain a fixed locale for deterministic tests.
+The nightly captures each of the 20 embedded UI locales and localized appearance dialogs, driven by `src/i18n/locales.inc`. Arabic, Hebrew and Persian captures verify mirrored main, tab, list and dialog windows. English captures retain a fixed locale for deterministic tests.

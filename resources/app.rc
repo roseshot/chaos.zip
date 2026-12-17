@@ -6,29 +6,108 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 1 RT_MANIFEST "app.manifest"
 IDI_CHAOSZIP ICON "chaoszip.ico"
 
-LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+LANGUAGE 9, 1
 #include "locales/en-US.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 
-LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+LANGUAGE 4, 1
 #include "locales/zh-Hant.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 
-LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+LANGUAGE 17, 1
 #include "locales/ja-JP.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 
-LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN
+LANGUAGE 10, 3
 #include "locales/es-ES.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 
-LANGUAGE LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA
+LANGUAGE 1, 1
 #define CZ_RTL
 #include "locales/ar-SA.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+#undef CZ_RTL
+
+LANGUAGE 12, 1
+#include "locales/fr-FR.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 7, 1
+#include "locales/de-DE.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 22, 1
+#include "locales/pt-BR.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 25, 1
+#include "locales/ru-RU.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 18, 1
+#include "locales/ko-KR.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 16, 1
+#include "locales/it-IT.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 19, 1
+#include "locales/nl-NL.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 21, 1
+#include "locales/pl-PL.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 31, 1
+#include "locales/tr-TR.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 57, 1
+#include "locales/hi-IN.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 33, 1
+#include "locales/id-ID.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 42, 1
+#include "locales/vi-VN.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 30, 1
+#include "locales/th-TH.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+
+LANGUAGE 13, 1
+#define CZ_RTL
+#include "locales/he-IL.h"
+#include "dialogs.rcinc"
+#include "locales/undef.h"
+#undef CZ_RTL
+
+LANGUAGE 41, 1
+#define CZ_RTL
+#include "locales/fa-IR.h"
 #include "dialogs.rcinc"
 #include "locales/undef.h"
 #undef CZ_RTL

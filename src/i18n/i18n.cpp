@@ -8,25 +8,87 @@
 
 namespace chaoszip::i18n {
 namespace {
+using Catalog = std::array<const wchar_t*, static_cast<size_t>(Text::count)>;
 constexpr std::array catalog{
-#define CZ_TEXT(id, ...) std::array{__VA_ARGS__},
-#include "i18n/catalog.inc"
+#define CZ_TEXT(id, value) value,
+    Catalog{
+#include "i18n/messages/en-US.inc"
+    },
+    Catalog{
+#include "i18n/messages/zh-Hant.inc"
+    },
+    Catalog{
+#include "i18n/messages/ja-JP.inc"
+    },
+    Catalog{
+#include "i18n/messages/es-ES.inc"
+    },
+    Catalog{
+#include "i18n/messages/ar-SA.inc"
+    },
+    Catalog{
+#include "i18n/messages/fr-FR.inc"
+    },
+    Catalog{
+#include "i18n/messages/de-DE.inc"
+    },
+    Catalog{
+#include "i18n/messages/pt-BR.inc"
+    },
+    Catalog{
+#include "i18n/messages/ru-RU.inc"
+    },
+    Catalog{
+#include "i18n/messages/ko-KR.inc"
+    },
+    Catalog{
+#include "i18n/messages/it-IT.inc"
+    },
+    Catalog{
+#include "i18n/messages/nl-NL.inc"
+    },
+    Catalog{
+#include "i18n/messages/pl-PL.inc"
+    },
+    Catalog{
+#include "i18n/messages/tr-TR.inc"
+    },
+    Catalog{
+#include "i18n/messages/hi-IN.inc"
+    },
+    Catalog{
+#include "i18n/messages/id-ID.inc"
+    },
+    Catalog{
+#include "i18n/messages/vi-VN.inc"
+    },
+    Catalog{
+#include "i18n/messages/th-TH.inc"
+    },
+    Catalog{
+#include "i18n/messages/he-IL.inc"
+    },
+    Catalog{
+#include "i18n/messages/fa-IR.inc"
+    },
 #undef CZ_TEXT
 };
-static_assert(catalog.size() == static_cast<size_t>(Text::count));
-constexpr std::array locale_table{Locale{Language::en_us, Preference::en_us, "en-US", L"en-US", L"English",
-                                         MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), false},
-                                  Locale{Language::zh_hant, Preference::zh_hant, "zh-Hant", L"zh-TW", L"繁體中文",
-                                         MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL), false},
-                                  Locale{Language::ja_jp, Preference::ja_jp, "ja-JP", L"ja-JP", L"日本語",
-                                         MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), false},
-                                  Locale{Language::es_es, Preference::es_es, "es-ES", L"es-ES", L"Español",
-                                         MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH_MODERN), false},
-                                  Locale{Language::ar_sa, Preference::ar_sa, "ar-SA", L"ar-SA", L"العربية",
-                                         MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), true}};
+constexpr std::array locale_table{
+#define CZ_LOCALE(id, tag, windows_name, native_name, primary, sub, rtl) \
+    Locale{Language::id, Preference::id, tag, windows_name, native_name, MAKELANGID(primary, sub), rtl},
+#include "i18n/locales.inc"
+#undef CZ_LOCALE
+};
 static_assert(locale_table.size() == static_cast<size_t>(Language::count));
 static_assert(locale_table.size() + 1 == static_cast<size_t>(Preference::count));
-static_assert(catalog[0].size() == locale_table.size());
+static_assert(catalog.size() == locale_table.size());
+static_assert([] {
+    for (size_t i = 0; i < locale_table.size(); ++i)
+        if (static_cast<size_t>(locale_table[i].language) != i ||
+            static_cast<size_t>(locale_table[i].preference) != i + 1)
+            return false;
+    return true;
+}());
 const Locale& locale(Language lang) noexcept {
     const auto i = static_cast<size_t>(lang);
     return locale_table[i < locale_table.size() ? i : 0];
@@ -50,14 +112,13 @@ bool prefix(std::wstring_view value, std::wstring_view first) noexcept {
 std::optional<Language> match(std::wstring_view value) noexcept {
     if (prefix(value, L"zh-Hant") || prefix(value, L"zh-TW") || prefix(value, L"zh-HK") || prefix(value, L"zh-MO"))
         return Language::zh_hant;
-    if (prefix(value, L"en"))
-        return Language::en_us;
-    if (prefix(value, L"ja"))
-        return Language::ja_jp;
-    if (prefix(value, L"es"))
-        return Language::es_es;
-    if (prefix(value, L"ar"))
-        return Language::ar_sa;
+    for (const auto& item : locale_table) {
+        if (item.language == Language::zh_hant)
+            continue;
+        const std::wstring_view name(item.windows_name);
+        if (prefix(value, name.substr(0, name.find(L'-'))))
+            return item.language;
+    }
     return {};
 }
 std::wstring utf8(std::string_view value) {
@@ -144,7 +205,7 @@ Language current() noexcept {
 const wchar_t* text(Text id, Language selected) noexcept {
     const auto i = static_cast<size_t>(id);
     const auto j = static_cast<size_t>(selected);
-    return i < catalog.size() ? catalog[i][j < locale_table.size() ? j : 0] : L"";
+    return i < static_cast<size_t>(Text::count) ? catalog[j < catalog.size() ? j : 0][i] : L"";
 }
 const wchar_t* text(Text id) noexcept {
     return text(id, current());

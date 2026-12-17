@@ -55,7 +55,11 @@ Nightly builds are development snapshots, not signed stable releases.
 "@ | Set-Content (Join-Path $package 'README.txt') -Encoding utf8
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -CompressionLevel Optimal
     $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    $names = @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png','shell-integration.png','main-zh-Hant.png','appearance-zh-Hant.png','main-ja-JP.png','appearance-ja-JP.png','main-es-ES.png','appearance-es-ES.png','main-ar-SA.png','appearance-ar-SA.png')
+    . (Join-Path $PSScriptRoot 'gui/Locales.ps1')
+    $names = @('main-light.png','main-dark.png','appearance.png','hotkeys.png','tabs.png','shell-integration.png')
+    foreach ($locale in @(Get-ChaosLocaleCaptures (Join-Path $PSScriptRoot '..'))) {
+        $names += @($locale.Name,$locale.Dialog)
+    }
     foreach ($name in $names) {
         if (-not (Test-Path (Join-Path $Screenshots $name) -PathType Leaf)) { throw "Missing screenshot: $name" }
     }

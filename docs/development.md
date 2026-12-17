@@ -94,8 +94,9 @@ Explorer quick action batch: static single-selection Extract here / folder and o
 Compress 7z / ZIP, strict command-line parsing, collision-safe output selection,
 existing task progress and password flow, registry and archive regression tests.
 
-I18n batch: English, Traditional Chinese, Japanese, Spanish and Arabic; stable
-message IDs in `src/i18n/catalog.inc`, shared native dialog layout and locale headers,
+I18n batch: twenty embedded languages, including Arabic, Hebrew and Persian RTL;
+stable message IDs in `src/i18n/messages.inc`, independent per-language catalogs,
+a shared locale descriptor table, shared native dialog layout and locale headers,
 Windows preferred-language negotiation, positional format placeholders, localized
 validation errors and independently persisted language preference. Add translations
 and native resource coverage when adding a locale. Keep diagnostic details and all

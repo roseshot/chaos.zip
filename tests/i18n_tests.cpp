@@ -84,11 +84,16 @@ void internationalization() {
     using i18n::Preference;
     using i18n::Text;
     using namespace std::literals;
-    require(i18n::resolve(Preference::system, std::array{L"de-DE"sv, L"zh-HK"sv, L"en-US"sv}) == Language::zh_hant);
+    require(i18n::resolve(Preference::system, std::array{L"sw-KE"sv, L"zh-HK"sv, L"en-US"sv}) == Language::zh_hant);
     require(i18n::resolve(Preference::system, std::array{L"zh-CN"sv, L"ja-JP"sv}) == Language::ja_jp);
     require(i18n::resolve(Preference::system, std::array{L"zh-SG"sv}) == Language::en_us);
     require(i18n::resolve(Preference::system, std::array{L"zh-TW"sv}) == Language::zh_hant);
     require(i18n::resolve(Preference::system, std::array{L"es-MX"sv}) == Language::es_es);
+    require(i18n::resolve(Preference::system, std::array{L"de-AT"sv}) == Language::de_de);
+    require(i18n::resolve(Preference::system, std::array{L"pt-PT"sv}) == Language::pt_br);
+    require(i18n::resolve(Preference::system, std::array{L"he-IL"sv}) == Language::he_il);
+    require(i18n::resolve(Preference::system, std::array{L"fa-AF"sv}) == Language::fa_ir);
+    require(i18n::locales().size() == 20);
     require(i18n::resolve(Preference::system, std::array{L"ar-EG"sv}) == Language::ar_sa);
     require(i18n::resolve(Preference::system, std::array{L"en-GB"sv, L"zh-TW"sv}) == Language::en_us);
     require(i18n::parse_preference("unknown") == Preference::system);
@@ -96,9 +101,12 @@ void internationalization() {
     for (const auto& item : i18n::locales()) {
         require(i18n::parse_preference(i18n::tag(item.preference)) == item.preference);
         require(i18n::resolve(item.preference, {}) == item.language);
-        const auto parsed = cfg::parse(std::string("[general]\nlanguage=") + std::string(item.tag) + "\n");
-        require(parsed.language == item.preference && cfg::parse(cfg::serialize(parsed)).language == item.preference);
-        require(i18n::rtl(item.language) == (item.language == Language::ar_sa));
+        const auto parsed = config::parse(std::string("[general]\nlanguage=") + std::string(item.tag) + "\n");
+        require(parsed.language == item.preference && config::parse(config::serialize(parsed)).language == item.preference);
+        require(i18n::rtl(item.language) == (item.language == Language::ar_sa || item.language == Language::he_il ||
+                                            item.language == Language::fa_ir));
+        const std::wstring_view windows_name(item.windows_name);
+        require(i18n::resolve(Preference::system, std::span(&windows_name, 1)) == item.language);
     }
     for (size_t n = 0; n < static_cast<size_t>(Text::count); ++n) {
         auto id = static_cast<Text>(n);
@@ -118,6 +126,10 @@ void internationalization() {
     require(i18n::rtl() && std::wstring_view(i18n::text(Text::open)) == L"فتح");
     require(i18n::format(Text::selected_rows, 2).find(L"2") != std::wstring::npos);
     require(i18n::error_text(i18n::Error(Text::err_single_name)) == i18n::text(Text::err_single_name));
+    i18n::initialize(Preference::he_il);
+    require(i18n::rtl() && std::wstring_view(i18n::text(Text::open)) == L"פתיחה");
+    i18n::initialize(Preference::fa_ir);
+    require(i18n::rtl() && std::wstring_view(i18n::text(Text::open)) == L"باز کردن");
     i18n::initialize(Preference::zh_hant);
     require(std::wstring_view(i18n::text(Text::open)) == L"開啟");
     require(hotkeys::serialize(hotkeys::defaults()) == before);
