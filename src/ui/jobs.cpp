@@ -62,10 +62,10 @@ void load_pending(State& s, const fs::path& path, const ReadOptions& options, Vi
     auto query = parent ? parent->query : keep ? s.workspace.active().query : std::wstring{};
     ArchiveIndex contents(std::move(listing.entries), &s.task.progress());
     auto rows = browse(contents, BrowserOptions{.directory = directory,
-                                                       .query = query,
-                                                       .sort_column = s.workspace.active().sortColumn,
-                                                       .descending = s.workspace.active().descending,
-                                                       .progress = &s.task.progress()});
+                                                .query = query,
+                                                .sort_column = s.workspace.active().sortColumn,
+                                                .descending = s.workspace.active().descending,
+                                                .progress = &s.task.progress()});
     if (s.task.progress().cancel)
         throw i18n::Error(i18n::Text::cancelled);
     check_revision(listing.revision);

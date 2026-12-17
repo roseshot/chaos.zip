@@ -61,12 +61,13 @@ ArchiveIndex::ArchiveIndex(std::vector<Entry> entries, Progress* progress) : ent
 std::span<const uint32_t> ArchiveIndex::range(std::wstring_view prefix) const noexcept {
     if (prefix.empty() || order_.empty())
         return order_;
-    const auto first = std::lower_bound(order_.begin(), order_.end(), prefix,
-        [&](uint32_t i, std::wstring_view value) { return paths_[i].compare(value) < 0; });
-    const auto last = std::partition_point(first, order_.end(),
-        [&](uint32_t i) { return std::wstring_view(paths_[i]).starts_with(prefix); });
+    const auto first = std::lower_bound(order_.begin(), order_.end(), prefix, [&](uint32_t i, std::wstring_view value) {
+        return paths_[i].compare(value) < 0;
+    });
+    const auto last = std::partition_point(
+        first, order_.end(), [&](uint32_t i) { return std::wstring_view(paths_[i]).starts_with(prefix); });
     return std::span<const uint32_t>(order_).subspan(static_cast<size_t>(first - order_.begin()),
-                                                   static_cast<size_t>(last - first));
+                                                     static_cast<size_t>(last - first));
 }
 std::vector<BrowserRow> browse(const ArchiveIndex& archive, const BrowserOptions& options) {
     std::vector<BrowserRow> rows;

@@ -44,10 +44,10 @@ void rebuild(State& s, std::wstring directory, std::wstring query, int column, b
     start(s, i18n::text(i18n::Text::building_view),
           [&s, directory = std::move(directory), query = std::move(query), column, descending] {
               auto rows = browse(s.workspace.active().contents, BrowserOptions{.directory = directory,
-                                                                              .query = query,
-                                                                              .sort_column = column,
-                                                                              .descending = descending,
-                                                                              .progress = &s.task.progress()});
+                                                                               .query = query,
+                                                                               .sort_column = column,
+                                                                               .descending = descending,
+                                                                               .progress = &s.task.progress()});
               if (s.task.progress().cancel)
                   throw std::runtime_error("Cancelled");
               s.result.pendingRows = std::move(rows);

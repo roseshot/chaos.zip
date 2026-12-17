@@ -103,16 +103,14 @@ void paths_and_browser() {
     }
     require(indexCancelled);
     require(browse(ArchiveIndex{}).empty());
-    const ArchiveIndex edge({Entry{L"root-x/a", 1}, Entry{L"root/child/file", 2},
-                             Entry{L"root", 3}, Entry{L"root/", 0, true},
-                             Entry{L"root/child", 0, true}, Entry{L"root/childish/a", 4},
-                             Entry{L"root//odd", 5}, Entry{L"root/child/second", 6},
-                             Entry{L"\\absolute", 7}, Entry{L"", 0}});
+    const ArchiveIndex edge({Entry{L"root-x/a", 1}, Entry{L"root/child/file", 2}, Entry{L"root", 3},
+                             Entry{L"root/", 0, true}, Entry{L"root/child", 0, true}, Entry{L"root/childish/a", 4},
+                             Entry{L"root//odd", 5}, Entry{L"root/child/second", 6}, Entry{L"\\absolute", 7},
+                             Entry{L"", 0}});
     auto edgeRoot = browse(edge);
     require(edgeRoot.size() == 5);
-    auto rootDirectory = std::ranges::find_if(edgeRoot, [](const BrowserRow& row) {
-        return row.path == L"root" && row.directory;
-    });
+    auto rootDirectory =
+        std::ranges::find_if(edgeRoot, [](const BrowserRow& row) { return row.path == L"root" && row.directory; });
     require(rootDirectory != edgeRoot.end() && rootDirectory->index == 3);
     auto edgeRows = browse(edge, BrowserOptions{.directory = L"root"});
     require(edgeRows.size() == 3);
@@ -120,7 +118,8 @@ void paths_and_browser() {
     require(child != edgeRows.end() && child->index == 4);
     require(selected_indices(edge, std::span(&*child, 1)) == std::vector<uint32_t>{1, 4, 7});
     require(selected_indices(edge, std::span(&*rootDirectory, 1)) == std::vector<uint32_t>{1, 3, 4, 5, 6, 7});
-    auto reverse = browse(edge, BrowserOptions{.directory = L"root", .query = L"child", .sort_column = 1, .descending = true});
+    auto reverse =
+        browse(edge, BrowserOptions{.directory = L"root", .query = L"child", .sort_column = 1, .descending = true});
     require(reverse.size() == 4 && reverse.front().index == 4 && reverse[1].index == 7);
     bool targetConflict = false;
     try {
