@@ -16,6 +16,7 @@
 
 #include "test_support.hpp"
 namespace chaoszip::tests {
+namespace fs = std::filesystem;
 void preferences() {
     require(display::size_text(0) == L"0 B");
     require(display::size_text(1) == L"1 B");
