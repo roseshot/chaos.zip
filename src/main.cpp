@@ -1,0 +1,235 @@
+#include "archive.hpp"
+#include <Windows.h>
+#include <CommCtrl.h>
+#include <dwmapi.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+#include <winternl.h>
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <mutex>
+#include <stdexcept>
+
+using Microsoft::WRL::ComPtr;
+using namespace chaos;
+namespace {
+enum {Open=100,Create,Extract,Test,Cancel,Entries,Status};
+struct State {
+    HWND hwnd{},list{},status{},buttons[5]{};
+    UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
+    fs::path current,pendingPath;
+    std::vector<Entry> entries,pending;
+    std::wstring message=L"Open an archive or create a new one.";
+    std::wstring error;
+    Progress progress;
+    std::jthread worker;
+    std::mutex lock;
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID2D1HwndRenderTarget> target;
+    ComPtr<IDWriteFactory> write;
+    ComPtr<IDWriteTextFormat> title,subtitle;
+    int px(int n)const{return MulDiv(n,dpi,96);}
+    COLORREF fg()const{return dark?RGB(238,238,238):RGB(28,28,28);}
+    COLORREF bg()const{return dark?RGB(32,32,32):RGB(243,243,243);}
+    COLORREF panel()const{return dark?RGB(40,40,40):RGB(255,255,255);}
+};
+std::wstring wide(const char* s){
+    int n=MultiByteToWideChar(CP_UTF8,0,s,-1,nullptr,0);
+    if(n<=0)return L"Operation failed";
+    std::wstring w(n,L'\0');MultiByteToWideChar(CP_UTF8,0,s,-1,w.data(),n);w.pop_back();return w;
+}
+bool supported(){
+    using Fn=LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+    auto fn=reinterpret_cast<Fn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlGetVersion"));
+    RTL_OSVERSIONINFOW v{};v.dwOSVersionInfoSize=sizeof(v);
+    return fn && fn(&v)==0 && v.dwMajorVersion>=10 && v.dwBuildNumber>=26200;
+}
+void theme(State& s){
+    HIGHCONTRASTW hc{sizeof(hc)};SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0);
+    try{auto color=winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Background);s.dark=color.R+color.G+color.B<384;}catch(...){s.dark=false;}
+    if(hc.dwFlags&HCF_HIGHCONTRASTON)s.dark=GetRValue(GetSysColor(COLOR_WINDOW))<128;
+    BOOL dark=s.dark;DwmSetWindowAttribute(s.hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+    DWM_WINDOW_CORNER_PREFERENCE corner=DWMWCP_ROUND;DwmSetWindowAttribute(s.hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
+    DWM_SYSTEMBACKDROP_TYPE mica=DWMSBT_MAINWINDOW;DwmSetWindowAttribute(s.hwnd,DWMWA_SYSTEMBACKDROP_TYPE,&mica,sizeof(mica));
+    ListView_SetBkColor(s.list,s.panel());ListView_SetTextBkColor(s.list,s.panel());ListView_SetTextColor(s.list,s.fg());
+    InvalidateRect(s.hwnd,nullptr,TRUE);InvalidateRect(s.list,nullptr,TRUE);
+}
+void layout(State& s){
+    RECT r{};GetClientRect(s.hwnd,&r);int w=r.right,h=r.bottom,margin=s.px(20);
+    for(int i=0;i<5;++i)MoveWindow(s.buttons[i],margin+i*s.px(106),s.px(86),s.px(98),s.px(34),TRUE);
+    MoveWindow(s.list,margin,s.px(132),std::max(1,w-2*margin),std::max(1,h-s.px(176)),TRUE);
+    MoveWindow(s.status,margin,std::max(0,h-s.px(35)),std::max(1,w-2*margin),s.px(26),TRUE);
+    ListView_SetColumnWidth(s.list,0,std::max(s.px(150),w-2*margin-s.px(230)));
+    ListView_SetColumnWidth(s.list,1,s.px(125));ListView_SetColumnWidth(s.list,2,s.px(95));
+    if(s.target)s.target->Resize(D2D1::SizeU(std::max(1,w),std::max(1,h)));
+    InvalidateRect(s.hwnd,nullptr,FALSE);
+}
+void paint(State& s){
+    PAINTSTRUCT ps{};BeginPaint(s.hwnd,&ps);RECT r{};GetClientRect(s.hwnd,&r);
+    if(!s.target && s.factory){
+        s.factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),D2D1::HwndRenderTargetProperties(s.hwnd,D2D1::SizeU(std::max(1L,r.right),std::max(1L,r.bottom))),s.target.GetAddressOf());
+        if(s.target)s.target->SetDpi(static_cast<float>(s.dpi),static_cast<float>(s.dpi));
+    }
+    if(s.target){
+        auto t=s.target.Get();t->BeginDraw();
+        t->Clear(s.dark?D2D1::ColorF(0x202020):D2D1::ColorF(0xF3F3F3));
+        ComPtr<ID2D1SolidColorBrush> brush;
+        t->CreateSolidColorBrush(s.dark?D2D1::ColorF(0xEEEEEE):D2D1::ColorF(0x202020),brush.GetAddressOf());
+        if(brush && s.title && s.subtitle){
+            const auto width=t->GetSize().width;
+            t->DrawText(L"chaos.zip",9,s.title.Get(),D2D1::RectF(20,12,width-20,48),brush.Get());
+            brush->SetColor(s.dark?D2D1::ColorF(0xB5B5B5):D2D1::ColorF(0x555555));
+            auto line=s.current.empty()?std::wstring(L"Native archive manager"):s.current.wstring();
+            t->DrawTextW(line.c_str(),static_cast<UINT32>(line.size()),s.subtitle.Get(),D2D1::RectF(20,50,width-20,78),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+        if(t->EndDraw()==D2DERR_RECREATE_TARGET)s.target.Reset();
+    }else FillRect(ps.hdc,&ps.rcPaint,GetSysColorBrush(COLOR_WINDOW));
+    EndPaint(s.hwnd,&ps);
+}
+std::vector<fs::path> select_files(HWND hwnd,bool multi,bool folder=false){
+    ComPtr<IFileOpenDialog> d;
+    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return {};
+    FILEOPENDIALOGOPTIONS o{};d->GetOptions(&o);d->SetOptions(o|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|(folder?FOS_PICKFOLDERS:FOS_FILEMUSTEXIST)|(multi?FOS_ALLOWMULTISELECT:0));
+    if(FAILED(d->Show(hwnd)))return {};
+    ComPtr<IShellItemArray> a;if(FAILED(d->GetResults(a.GetAddressOf())))return {};
+    DWORD n{};a->GetCount(&n);std::vector<fs::path> paths;
+    for(DWORD i=0;i<n;++i){ComPtr<IShellItem> item;if(FAILED(a->GetItemAt(i,item.GetAddressOf())))continue;PWSTR p=nullptr;if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&p))){paths.emplace_back(p);CoTaskMemFree(p);}}
+    return paths;
+}
+fs::path save_file(HWND hwnd){
+    ComPtr<IFileSaveDialog> d;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return {};
+    COMDLG_FILTERSPEC filter{L"7-Zip archive",L"*.7z"};d->SetFileTypes(1,&filter);d->SetDefaultExtension(L"7z");d->SetFileName(L"archive.7z");
+    if(FAILED(d->Show(hwnd)))return {};
+    ComPtr<IShellItem> item;if(FAILED(d->GetResult(item.GetAddressOf())))return {};
+    PWSTR p=nullptr;if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&p)))return {};
+    fs::path result(p);CoTaskMemFree(p);return result;
+}
+void controls(State& s){
+    EnableWindow(s.buttons[0],!s.busy);EnableWindow(s.buttons[1],!s.busy);
+    EnableWindow(s.buttons[2],!s.busy&&!s.current.empty());EnableWindow(s.buttons[3],!s.busy&&!s.current.empty());
+    EnableWindow(s.buttons[4],s.busy);
+}
+using Job=std::function<void()>;
+void start(State& s,std::wstring text,Job job){
+    if(s.busy)return;
+    s.progress.total=0;s.progress.completed=0;s.progress.cancel=false;s.error.clear();s.done=false;s.busy=true;s.message=std::move(text);controls(s);
+    s.worker=std::jthread([&s,job=std::move(job)]{
+        try{job();}catch(const std::exception& e){s.error=wide(e.what());}catch(...){s.error=L"Unknown error";}
+        std::lock_guard guard(s.lock);s.done=true;
+    });
+    SetTimer(s.hwnd,1,100,nullptr);
+}
+void open_archive(State& s,fs::path path){
+    start(s,L"Reading archive",[&s,path=std::move(path)]{
+        auto data=chaos::list(path,s.progress);s.pending=std::move(data);s.pendingPath=path;
+    });
+}
+void command(State& s,int id){
+    if(id==Cancel){s.progress.cancel=true;return;}
+    if(s.busy)return;
+    if(id==Open){auto paths=select_files(s.hwnd,false);if(!paths.empty())open_archive(s,paths.front());}
+    if(id==Create){
+        auto files=select_files(s.hwnd,true);if(files.empty())return;auto dest=save_file(s.hwnd);if(dest.empty())return;
+        start(s,L"Creating archive",[&s,files=std::move(files),dest=std::move(dest)]{
+            chaos::create(dest,files,s.progress);auto data=chaos::list(dest,s.progress);s.pending=std::move(data);s.pendingPath=dest;
+        });
+    }
+    if(id==Extract && !s.current.empty()){
+        auto dirs=select_files(s.hwnd,false,true);if(dirs.empty())return;
+        auto source=s.current;auto dest=dirs.front()/(source.stem().wstring()+L" - extracted");
+        start(s,L"Extracting",[&s,source,dest]{chaos::extract(source,dest,s.progress);});
+    }
+    if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaos::test(path,s.progress);});}
+}
+LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if(msg==WM_NCCREATE){s=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);s->hwnd=hwnd;SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(s));}
+    if(!s)return DefWindowProcW(hwnd,msg,wp,lp);
+    switch(msg){
+    case WM_CREATE:{
+        s->dpi=GetDpiForWindow(hwnd);
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,s->factory.GetAddressOf());
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(s->write.GetAddressOf()));
+        if(s->write){
+            s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,26,L"en-US",s->title.GetAddressOf());
+            s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13,L"en-US",s->subtitle.GetAddressOf());
+        }
+        const wchar_t* names[]={L"Open",L"Create",L"Extract all",L"Test",L"Cancel"};
+        for(int i=0;i<5;++i){s->buttons[i]=CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open+i)),nullptr,nullptr);}
+        s->list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Entries),nullptr,nullptr);
+        ListView_SetExtendedListViewStyle(s->list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
+        const wchar_t* cols[]={L"Archive path",L"Size (bytes)",L"Type"};
+        for(int i=0;i<3;++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
+        s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
+        for(auto c:s->buttons)SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+        SendMessageW(s->list,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+        SendMessageW(s->status,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+        DragAcceptFiles(hwnd,TRUE);theme(*s);controls(*s);layout(*s);return 0;}
+    case WM_SIZE:layout(*s);return 0;
+    case WM_DPICHANGED:{s->dpi=HIWORD(wp);s->target.Reset();auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layout(*s);return 0;}
+    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={s->px(620),s->px(380)};return 0;}
+    case WM_PAINT:paint(*s);return 0;
+    case WM_ERASEBKGND:return 1;
+    case WM_SETTINGCHANGE:case WM_THEMECHANGED:theme(*s);return 0;
+    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,s->fg());SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));}
+    case WM_DRAWITEM:{
+        auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlType!=ODT_BUTTON)break;
+        auto r=d->rcItem;bool disabled=(d->itemState&ODS_DISABLED)!=0;
+        COLORREF fill=disabled?s->panel():(d->CtlID==Extract?(s->dark?RGB(153,197,255):RGB(0,95,184)):(d->itemState&ODS_SELECTED?RGB(125,125,125):s->panel()));
+        HBRUSH b=CreateSolidBrush(fill);HPEN p=CreatePen(PS_SOLID,1,s->dark?RGB(85,85,85):RGB(205,205,205));
+        auto oldb=SelectObject(d->hDC,b),oldp=SelectObject(d->hDC,p);RoundRect(d->hDC,r.left,r.top,r.right,r.bottom,s->px(8),s->px(8));SelectObject(d->hDC,oldb);SelectObject(d->hDC,oldp);DeleteObject(b);DeleteObject(p);
+        SetBkMode(d->hDC,TRANSPARENT);SetTextColor(d->hDC,disabled?RGB(125,125,125):(d->CtlID==Extract?(s->dark?RGB(20,44,71):RGB(255,255,255)):s->fg()));
+        wchar_t text[64]{};GetWindowTextW(d->hwndItem,text,64);DrawTextW(d->hDC,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        if(d->itemState&ODS_FOCUS){InflateRect(&r,-3,-3);DrawFocusRect(d->hDC,&r);}return TRUE;}
+    case WM_COMMAND:try{command(*s,LOWORD(wp));}catch(const std::exception& e){MessageBoxW(hwnd,wide(e.what()).c_str(),L"chaos.zip",MB_ICONERROR);}return 0;
+    case WM_DROPFILES:{auto drop=reinterpret_cast<HDROP>(wp);UINT n=DragQueryFileW(drop,0,nullptr,0);std::wstring path(n+1,L'\0');DragQueryFileW(drop,0,path.data(),n+1);DragFinish(drop);path.resize(n);if(!s->busy&&!path.empty())open_archive(*s,path);return 0;}
+    case WM_NOTIFY:{
+        auto* h=reinterpret_cast<NMHDR*>(lp);
+        if(h->idFrom==Entries && h->code==LVN_GETDISPINFOW){
+            auto* d=reinterpret_cast<NMLVDISPINFOW*>(lp);auto i=d->item.iItem;
+            if((d->item.mask&LVIF_TEXT)&&i>=0&&static_cast<size_t>(i)<s->entries.size()){
+                auto& e=s->entries[i];auto text=d->item.iSubItem==0?e.path:d->item.iSubItem==1?(e.directory?L"":std::to_wstring(e.size)):(e.directory?L"Folder":L"File");
+                if(d->item.pszText&&d->item.cchTextMax>0)lstrcpynW(d->item.pszText,text.c_str(),d->item.cchTextMax);
+            }return 0;
+        }break;}
+    case WM_TIMER:{
+        if(wp!=1)break;
+        bool done;{std::lock_guard guard(s->lock);done=s->done;}
+        if(done){
+            KillTimer(hwnd,1);if(s->worker.joinable())s->worker.join();s->busy=false;
+            if(s->closing){DestroyWindow(hwnd);return 0;}
+            if(s->error.empty()){
+                if(s->message==L"Reading archive" || s->message==L"Creating archive"){s->current=std::move(s->pendingPath);s->entries=std::move(s->pending);ListView_SetItemCountEx(s->list,static_cast<int>(s->entries.size()),LVSICF_NOSCROLL);InvalidateRect(s->list,nullptr,TRUE);}
+                SetWindowTextW(s->status,(L"Completed  •  "+std::to_wstring(s->entries.size())+L" items").c_str());
+            }else{SetWindowTextW(s->status,s->progress.cancel?L"Cancelled":L"Operation failed");MessageBoxW(hwnd,s->error.c_str(),L"chaos.zip",MB_ICONERROR);}
+            controls(*s);InvalidateRect(hwnd,nullptr,FALSE);
+        }else{
+            auto total=s->progress.total.load(),n=s->progress.completed.load();
+            auto text=s->progress.cancel?std::wstring(L"Cancelling…"):s->message+(total?L"  "+std::to_wstring(static_cast<int>(std::min(100.0,100.0*static_cast<double>(n)/static_cast<double>(total))))+L"%":L"…");
+            SetWindowTextW(s->status,text.c_str());
+        }return 0;}
+    case WM_CLOSE:if(s->busy){s->closing=true;s->progress.cancel=true;return 0;}DestroyWindow(hwnd);return 0;
+    case WM_DESTROY:PostQuitMessage(0);return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+}
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+    if(!supported()){MessageBoxW(nullptr,L"Windows 11 25H2 (build 26200) or newer is required.",L"chaos.zip",MB_ICONERROR);return 1;}
+    try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
+    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
+    State s;
+    WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"ChaosZip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    if(!RegisterClassW(&wc))return 1;
+    HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
+    if(!hwnd)return 1;ShowWindow(hwnd,show);UpdateWindow(hwnd);
+    int argc{};auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv){if(argc>1)open_archive(s,argv[1]);LocalFree(argv);}
+    MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    return static_cast<int>(msg.wParam);
+}
