@@ -44,8 +44,7 @@ void controls(State& s) {
         DrawMenuBar(s.hwnd);
     }
 }
-void load_pending(State& s, const fs::path& path, const ReadOptions& options,
-                  const ParentArchive* parent) {
+void load_pending(State& s, const fs::path& path, const ReadOptions& options, const ParentArchive* parent) {
     auto stamp = revision(path);
     auto listing = chaoszip::inspect(path, s.progress, options);
     check_revision(path, stamp);
@@ -184,93 +183,92 @@ void update_progress(State& s) {
 void poll_job(State& state) {
     auto* s = &state;
     auto hwnd = s->hwnd;
-        bool done;
-        {
-            std::lock_guard guard(s->lock);
-            done = s->done;
+    bool done;
+    {
+        std::lock_guard guard(s->lock);
+        done = s->done;
+    }
+    if (done) {
+        KillTimer(hwnd, 1);
+        if (s->worker.joinable())
+            s->worker.join();
+        s->busy = false;
+        if (s->closing) {
+            DestroyWindow(hwnd);
+            return;
         }
-        if (done) {
-            KillTimer(hwnd, 1);
-            if (s->worker.joinable())
-                s->worker.join();
-            s->busy = false;
-            if (s->closing) {
-                DestroyWindow(hwnd);
-                return;
+        if (s->error.empty()) {
+            if (s->pendingReady) {
+                if (s->transition == State::Transition::nested) {
+                    s->parents.push_back({s->current, s->currentFormat, s->directory, s->query});
+                    s->nestedTemps.push_back(std::move(s->pendingTemp));
+                } else if (s->transition == State::Transition::parent) {
+                    s->parents.pop_back();
+                    s->nestedTemps.pop_back();
+                } else if (s->transition == State::Transition::normal) {
+                    // Open/create publishes a new tab only after the archive
+                    // has loaded successfully. Reuse the empty startup tab.
+                    if (!s->current.empty())
+                        append_tab(*s);
+                }
+                s->current = std::move(s->pendingPath);
+                s->currentRevision = s->pendingRevision;
+                s->currentFormat = std::move(s->pendingFormat);
+                s->entries = std::move(s->pending);
+                sync_tabs(*s);
             }
-            if (s->error.empty()) {
-                if (s->pendingReady) {
-                    if (s->transition == State::Transition::nested) {
-                        s->parents.push_back({s->current, s->currentFormat, s->directory, s->query});
-                        s->nestedTemps.push_back(std::move(s->pendingTemp));
-                    } else if (s->transition == State::Transition::parent) {
-                        s->parents.pop_back();
-                        s->nestedTemps.pop_back();
-                    } else if (s->transition == State::Transition::normal) {
-                        // Open/create publishes a new tab only after the archive
-                        // has loaded successfully. Reuse the empty startup tab.
-                        if (!s->current.empty())
-                            append_tab(*s);
-                    }
-                    s->current = std::move(s->pendingPath);
-                    s->currentRevision = s->pendingRevision;
-                    s->currentFormat = std::move(s->pendingFormat);
-                    s->entries = std::move(s->pending);
-                    sync_tabs(*s);
+            if (s->pendingView)
+                publish_view(*s);
+            else
+                SetWindowTextW(s->status, L"Completed");
+            if (!s->pendingExternal.empty()) {
+                bool marked = mark_internet_zone(s->pendingExternal);
+                if (marked ||
+                    MessageBoxW(
+                        hwnd,
+                        L"The temporary file could not be marked with Windows Internet-zone information. Open anyway?",
+                        L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                    SHELLEXECUTEINFOW launch{};
+                    launch.cbSize = sizeof(launch);
+                    launch.hwnd = hwnd;
+                    launch.lpVerb = L"open";
+                    launch.lpFile = s->pendingExternal.c_str();
+                    launch.nShow = SW_SHOWNORMAL;
+                    if (ShellExecuteExW(&launch)) {
+                        auto message = L"Temporary copy retained at " + s->pendingTemp->path.wstring();
+                        s->pendingTemp->path.clear();
+                        if (s->pendingExternalCopy)
+                            s->externalCopy = std::move(s->pendingExternalCopy);
+                        SetWindowTextW(s->status, message.c_str());
+                    } else
+                        MessageBoxW(hwnd, L"Windows could not open the extracted file.", L"chaos.zip", MB_ICONERROR);
                 }
-                if (s->pendingView)
-                    publish_view(*s);
-                else
-                    SetWindowTextW(s->status, L"Completed");
-                if (!s->pendingExternal.empty()) {
-                    bool marked = mark_internet_zone(s->pendingExternal);
-                    if (marked ||
-                        MessageBoxW(
-                            hwnd,
-                            L"The temporary file could not be marked with Windows Internet-zone information. Open anyway?",
-                            L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-                        SHELLEXECUTEINFOW launch{};
-                        launch.cbSize = sizeof(launch);
-                        launch.hwnd = hwnd;
-                        launch.lpVerb = L"open";
-                        launch.lpFile = s->pendingExternal.c_str();
-                        launch.nShow = SW_SHOWNORMAL;
-                        if (ShellExecuteExW(&launch)) {
-                            auto message = L"Temporary copy retained at " + s->pendingTemp->path.wstring();
-                            s->pendingTemp->path.clear();
-                            if (s->pendingExternalCopy)
-                                s->externalCopy = std::move(s->pendingExternalCopy);
-                            SetWindowTextW(s->status, message.c_str());
-                        } else
-                            MessageBoxW(hwnd, L"Windows could not open the extracted file.", L"chaos.zip",
-                                        MB_ICONERROR);
-                    }
-                }
-                if (auto warnings = s->progress.metadata_warnings.load(); warnings) {
-                    auto msg = std::format(L"Completed with {} metadata restoration warnings.", warnings);
-                    SetWindowTextW(s->status, msg.c_str());
-                }
-                s->pendingTemp.reset();
-                s->pendingExternal.clear();
-                s->pendingExternalCopy.reset();
-            } else {
-                s->pending.clear();
-                s->pendingRows.clear();
-                s->pendingTemp.reset();
-                s->pendingExternal.clear();
-                s->pendingExternalCopy.reset();
-                s->resetting = true;
-                SetWindowTextW(s->search, s->query.c_str());
-                s->resetting = false;
-                SetWindowTextW(s->status, s->progress.cancel ? L"Cancelled" : L"Operation failed");
-                if (!s->progress.cancel)
-                    MessageBoxW(hwnd, s->error.c_str(), L"chaos.zip", MB_ICONERROR);
             }
-            SendMessageW(s->meter, PBM_SETPOS, 0, 0);
-            SetWindowTextW(s->metrics, L"");
-            controls(*s);
-            InvalidateRect(hwnd, nullptr, FALSE);
-        } else
-            update_progress(*s);
+            if (auto warnings = s->progress.metadata_warnings.load(); warnings) {
+                auto msg = std::format(L"Completed with {} metadata restoration warnings.", warnings);
+                SetWindowTextW(s->status, msg.c_str());
+            }
+            s->pendingTemp.reset();
+            s->pendingExternal.clear();
+            s->pendingExternalCopy.reset();
+        } else {
+            s->pending.clear();
+            s->pendingRows.clear();
+            s->pendingTemp.reset();
+            s->pendingExternal.clear();
+            s->pendingExternalCopy.reset();
+            s->resetting = true;
+            SetWindowTextW(s->search, s->query.c_str());
+            s->resetting = false;
+            SetWindowTextW(s->status, s->progress.cancel ? L"Cancelled" : L"Operation failed");
+            if (!s->progress.cancel)
+                MessageBoxW(hwnd, s->error.c_str(), L"chaos.zip", MB_ICONERROR);
+        }
+        SendMessageW(s->meter, PBM_SETPOS, 0, 0);
+        SetWindowTextW(s->metrics, L"");
+        controls(*s);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else
+        update_progress(*s);
 }
 }

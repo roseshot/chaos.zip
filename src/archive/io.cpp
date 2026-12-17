@@ -132,8 +132,12 @@ public:
     }
 };
 }
-IInStream* open_input(const fs::path& p, Progress* progress, AccessPattern access) { return new In(p, progress, access); }
-IOutStream* open_output(const fs::path& p, Progress& progress, AccessPattern access) { return new Out(p, progress, access); }
+IInStream* open_input(const fs::path& p, Progress* progress, AccessPattern access) {
+    return new In(p, progress, access);
+}
+IOutStream* open_output(const fs::path& p, Progress& progress, AccessPattern access) {
+    return new Out(p, progress, access);
+}
 HRESULT progress_total(Progress& p, UInt64 n) noexcept {
     p.total = n;
     return p.cancel ? E_ABORT : S_OK;
@@ -211,50 +215,50 @@ void restore_metadata(const fs::path& path, const Metadata& metadata, bool dir, 
     }
 }
 StagedFile::StagedFile(const fs::path& dest, Progress& progress, AccessPattern access)
-        : temporary(temporary_sibling(dest)), destination(dest) {
-        stream.Attach(open_output(temporary, progress, access));
-    }
+    : temporary(temporary_sibling(dest)), destination(dest) {
+    stream.Attach(open_output(temporary, progress, access));
+}
 StagedFile::~StagedFile() {
-        stream.Reset();
-        if (!temporary.empty())
-            DeleteFileW(temporary.c_str());
-    }
+    stream.Reset();
+    if (!temporary.empty())
+        DeleteFileW(temporary.c_str());
+}
 bool StagedFile::commit(Conflict conflict) {
-        stream.Reset();
-        auto attr = attributes(destination);
-        if (attr != INVALID_FILE_ATTRIBUTES) {
-            if (attr & FILE_ATTRIBUTE_DIRECTORY)
-                throw std::runtime_error("Output conflicts with a directory");
-            if (conflict == Conflict::skip)
-                return false;
-            if (conflict == Conflict::fail)
-                throw std::runtime_error("Output already exists");
-        }
-        if (conflict == Conflict::rename && attr != INVALID_FILE_ATTRIBUTES) {
-            auto original = destination;
-            uint64_t suffix = 1;
-            for (;;) {
-                destination = original.parent_path() / (std::format(L"{} ({}){}", original.stem().wstring(), suffix++,
-                                                                    original.extension().wstring()));
-                if (MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) {
-                    temporary.clear();
-                    return true;
-                }
-                auto error = GetLastError();
-                if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
-                    throw std::runtime_error("Cannot publish renamed output");
-            }
-        }
-        DWORD flags = MOVEFILE_WRITE_THROUGH;
-        if (conflict == Conflict::replace)
-            flags |= MOVEFILE_REPLACE_EXISTING;
-        if (!MoveFileExW(temporary.c_str(), destination.c_str(), flags)) {
-            auto err = GetLastError();
-            if (conflict == Conflict::skip && (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS))
-                return false;
-            throw std::runtime_error("Cannot publish output file");
-        }
-        temporary.clear();
-        return true;
+    stream.Reset();
+    auto attr = attributes(destination);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        if (attr & FILE_ATTRIBUTE_DIRECTORY)
+            throw std::runtime_error("Output conflicts with a directory");
+        if (conflict == Conflict::skip)
+            return false;
+        if (conflict == Conflict::fail)
+            throw std::runtime_error("Output already exists");
     }
+    if (conflict == Conflict::rename && attr != INVALID_FILE_ATTRIBUTES) {
+        auto original = destination;
+        uint64_t suffix = 1;
+        for (;;) {
+            destination = original.parent_path() / (std::format(L"{} ({}){}", original.stem().wstring(), suffix++,
+                                                                original.extension().wstring()));
+            if (MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH)) {
+                temporary.clear();
+                return true;
+            }
+            auto error = GetLastError();
+            if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
+                throw std::runtime_error("Cannot publish renamed output");
+        }
+    }
+    DWORD flags = MOVEFILE_WRITE_THROUGH;
+    if (conflict == Conflict::replace)
+        flags |= MOVEFILE_REPLACE_EXISTING;
+    if (!MoveFileExW(temporary.c_str(), destination.c_str(), flags)) {
+        auto err = GetLastError();
+        if (conflict == Conflict::skip && (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS))
+            return false;
+        throw std::runtime_error("Cannot publish output file");
+    }
+    temporary.clear();
+    return true;
+}
 }

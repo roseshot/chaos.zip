@@ -1,26 +1,26 @@
 #include "archive/engine_internal.hpp"
 namespace chaoszip::archive_detail {
 Library::Library() {
-        std::wstring path(32768, L'\0');
-        DWORD n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-        if (!n || n >= path.size())
-            throw std::runtime_error("Cannot locate executable");
-        path.resize(n);
-        auto dll = fs::path(path).parent_path() / L"7z.dll";
-        module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!module)
-            throw std::runtime_error("Place the matching official 7z.dll beside the executable");
-        create = reinterpret_cast<CreateFn>(GetProcAddress(module, "CreateObject"));
-        count = reinterpret_cast<CountFn>(GetProcAddress(module, "GetNumberOfFormats"));
-        property = reinterpret_cast<PropertyFn>(GetProcAddress(module, "GetHandlerProperty2"));
-        if (!create || !count || !property) {
-            FreeLibrary(module);
-            throw std::runtime_error("Invalid 7-Zip engine");
-        }
-    }
-Library::~Library() {
+    std::wstring path(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (!n || n >= path.size())
+        throw std::runtime_error("Cannot locate executable");
+    path.resize(n);
+    auto dll = fs::path(path).parent_path() / L"7z.dll";
+    module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module)
+        throw std::runtime_error("Place the matching official 7z.dll beside the executable");
+    create = reinterpret_cast<CreateFn>(GetProcAddress(module, "CreateObject"));
+    count = reinterpret_cast<CountFn>(GetProcAddress(module, "GetNumberOfFormats"));
+    property = reinterpret_cast<PropertyFn>(GetProcAddress(module, "GetHandlerProperty2"));
+    if (!create || !count || !property) {
         FreeLibrary(module);
+        throw std::runtime_error("Invalid 7-Zip engine");
     }
+}
+Library::~Library() {
+    FreeLibrary(module);
+}
 std::wstring string_prop(IInArchive& a, UInt32 i, PROPID id) {
     Variant p;
     check(a.GetProperty(i, id, &p.v), "Get property");
@@ -335,175 +335,175 @@ std::wstring fallback_name(const Handler& handler, const fs::path& path) {
     return name.empty() ? L"content" : name + L".out";
 }
 Session::Session(const fs::path& path, Progress& progress, PasswordContext& password, std::wstring_view requested) {
-        progress.begin(Phase::scanning, ProgressUnit::unknown);
-        stream.Attach(open_input(path, &progress));
-        auto available = handlers(lib, false);
-        fs::path logicalPath = path;
-        // Numeric volume names are a transport hint, not an archive format
-        // decision. Upstream Split validates the sequence and provides IInStream.
-        if (path.extension() == L".001" && !same_name(requested, L"Split")) {
-            auto handler =
-                std::ranges::find_if(available, [](const Handler& h) { return same_name(h.info.name, L"Split"); });
-            if (handler != available.end()) {
-                ComPtr<IInArchive> outer;
-                if (lib.create(&handler->id, &IID_IInArchive, reinterpret_cast<void**>(outer.GetAddressOf())) == S_OK &&
-                    outer) {
-                    ComPtr<IArchiveOpenCallback> callback;
-                    callback.Attach(new OpenCallback(progress, password, path));
-                    if (outer->Open(stream.Get(), nullptr, callback.Get()) == S_OK) {
-                        ComPtr<IInArchiveGetStream> getter;
-                        ComPtr<ISequentialInStream> sequential;
-                        ComPtr<IInStream> joined;
-                        if (outer->QueryInterface(IID_IInArchiveGetStream,
-                                                  reinterpret_cast<void**>(getter.GetAddressOf())) == S_OK &&
-                            getter->GetStream(0, sequential.GetAddressOf()) == S_OK && sequential &&
-                            sequential->QueryInterface(IID_IInStream,
-                                                       reinterpret_cast<void**>(joined.GetAddressOf())) == S_OK &&
-                            joined) {
-                            logicalPath.replace_extension();
-                            split_callback = std::move(callback);
-                            split_archive = std::move(outer);
-                            stream = std::move(joined);
-                        }
+    progress.begin(Phase::scanning, ProgressUnit::unknown);
+    stream.Attach(open_input(path, &progress));
+    auto available = handlers(lib, false);
+    fs::path logicalPath = path;
+    // Numeric volume names are a transport hint, not an archive format
+    // decision. Upstream Split validates the sequence and provides IInStream.
+    if (path.extension() == L".001" && !same_name(requested, L"Split")) {
+        auto handler =
+            std::ranges::find_if(available, [](const Handler& h) { return same_name(h.info.name, L"Split"); });
+        if (handler != available.end()) {
+            ComPtr<IInArchive> outer;
+            if (lib.create(&handler->id, &IID_IInArchive, reinterpret_cast<void**>(outer.GetAddressOf())) == S_OK &&
+                outer) {
+                ComPtr<IArchiveOpenCallback> callback;
+                callback.Attach(new OpenCallback(progress, password, path));
+                if (outer->Open(stream.Get(), nullptr, callback.Get()) == S_OK) {
+                    ComPtr<IInArchiveGetStream> getter;
+                    ComPtr<ISequentialInStream> sequential;
+                    ComPtr<IInStream> joined;
+                    if (outer->QueryInterface(IID_IInArchiveGetStream,
+                                              reinterpret_cast<void**>(getter.GetAddressOf())) == S_OK &&
+                        getter->GetStream(0, sequential.GetAddressOf()) == S_OK && sequential &&
+                        sequential->QueryInterface(IID_IInStream, reinterpret_cast<void**>(joined.GetAddressOf())) ==
+                            S_OK &&
+                        joined) {
+                        logicalPath.replace_extension();
+                        split_callback = std::move(callback);
+                        split_archive = std::move(outer);
+                        stream = std::move(joined);
                     }
                 }
-                check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind volume stream");
             }
+            check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind volume stream");
         }
-        struct Candidate {
-            const Handler* handler;
-            size_t signature{};
-            bool extension{};
-            bool front_tried = false;
-            bool scan_tried = false;
-        };
-        std::vector<Candidate> candidates;
-        UInt64 fileSize{};
-        check(stream->Seek(0, FILE_END, &fileSize), "Read archive stream size");
-        check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind archive stream");
-        for (const auto& handler : available) {
-            if (progress.cancel)
-                throw std::runtime_error("Cancelled");
-            if (!requested.empty() && !same_name(handler.info.name, requested))
-                continue;
-            if (split_archive && same_name(handler.info.name, L"Split"))
-                continue;
-            const bool extension = matches_extension(handler, logicalPath);
-            // Upstream explicitly marks a few formats as extension-only for automatic open.
-            if (requested.empty() && (handler.flags & NArcInfoFlags::kByExtOnlyOpen) && !extension)
-                continue;
-            candidates.push_back(
-                {&handler, requested.empty() ? signature_match(*stream.Get(), handler, fileSize) : 0, extension});
-        }
-        // Longer signatures are stronger evidence; extension is only a tie-breaker.
-        std::ranges::stable_sort(candidates, [](const Candidate& a, const Candidate& b) {
-            if (a.signature != b.signature)
-                return a.signature > b.signature;
-            return a.extension > b.extension;
-        });
-        const UInt64 startOnly = 0;
-        auto attempt = [&](Candidate& item, bool scan) {
-            if (progress.cancel)
-                throw std::runtime_error("Cancelled");
-            if (scan ? item.scan_tried : item.front_tried)
-                return false;
-            if (scan)
-                item.scan_tried = true;
-            else
-                item.front_tried = true;
-            const auto& handler = *item.handler;
-            ComPtr<IInArchive> candidate;
-            if (lib.create(&handler.id, &IID_IInArchive, reinterpret_cast<void**>(candidate.GetAddressOf())) != S_OK ||
-                !candidate)
-                return false;
-            // Each attempt owns its callback and volume state; only the successful
-            // one survives the open and remains valid through extraction.
-            ComPtr<IArchiveOpenCallback> callback;
-            auto* volumes = new OpenCallback(progress, password, path,
-                                             split_archive ? logicalPath.filename().wstring() : std::wstring{},
-                                             split_archive ? std::optional<UInt64>{fileSize} : std::nullopt);
-            callback.Attach(volumes);
-            check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind archive");
-            const auto hr = candidate->Open(stream.Get(), scan ? nullptr : &startOnly, callback.Get());
-            if (hr == S_OK) {
-                format = handler.id;
-                format_name = handler.info.name;
-                default_name = fallback_name(handler, logicalPath);
-                volume_callback = volumes;
-                open_callback = std::move(callback);
-                arc = std::move(candidate);
-                return true;
-            }
-            candidate->Close();
-            if (progress.cancel)
-                throw std::runtime_error("Cancelled");
-            if (password.requested)
-                throw std::runtime_error(password.value
-                                             ? "Cannot open encrypted archive; check password or archive integrity"
-                                             : "Password required or cancelled");
+    }
+    struct Candidate {
+        const Handler* handler;
+        size_t signature{};
+        bool extension{};
+        bool front_tried = false;
+        bool scan_tried = false;
+    };
+    std::vector<Candidate> candidates;
+    UInt64 fileSize{};
+    check(stream->Seek(0, FILE_END, &fileSize), "Read archive stream size");
+    check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind archive stream");
+    for (const auto& handler : available) {
+        if (progress.cancel)
+            throw std::runtime_error("Cancelled");
+        if (!requested.empty() && !same_name(handler.info.name, requested))
+            continue;
+        if (split_archive && same_name(handler.info.name, L"Split"))
+            continue;
+        const bool extension = matches_extension(handler, logicalPath);
+        // Upstream explicitly marks a few formats as extension-only for automatic open.
+        if (requested.empty() && (handler.flags & NArcInfoFlags::kByExtOnlyOpen) && !extension)
+            continue;
+        candidates.push_back(
+            {&handler, requested.empty() ? signature_match(*stream.Get(), handler, fileSize) : 0, extension});
+    }
+    // Longer signatures are stronger evidence; extension is only a tie-breaker.
+    std::ranges::stable_sort(candidates, [](const Candidate& a, const Candidate& b) {
+        if (a.signature != b.signature)
+            return a.signature > b.signature;
+        return a.extension > b.extension;
+    });
+    const UInt64 startOnly = 0;
+    auto attempt = [&](Candidate& item, bool scan) {
+        if (progress.cancel)
+            throw std::runtime_error("Cancelled");
+        if (scan ? item.scan_tried : item.front_tried)
             return false;
-        };
-        if (!requested.empty()) {
-            // Explicit format selection bypasses automatic ranking and permits
-            // the handler's own embedded-archive search.
-            for (auto& item : candidates)
-                if (attempt(item, true))
-                    return;
-        } else {
-            // First validate signatures at their engine-declared offsets.
-            // Executable stubs marked kPreArc are deferred for SFX recognition.
-            for (auto& item : candidates)
-                if (item.signature && !(item.handler->flags & NArcInfoFlags::kPreArc) && attempt(item, false))
-                    return;
-            // Some formats can validate at the end of the file, e.g. disk images.
-            for (auto& item : candidates)
-                if ((item.handler->flags & NArcInfoFlags::kBackwardOpen) && attempt(item, false))
-                    return;
-            // Recognize ordinary signature-less formats with an extension hint
-            // by structural validation, not by the filename alone.
-            for (auto& item : candidates)
-                if (item.extension && item.handler->signatures.empty() &&
-                    !(item.handler->flags & NArcInfoFlags::kPreArc) && attempt(item, false))
-                    return;
-            // Delegate embedded-archive discovery to handlers that advertise it.
-            // nullptr means no application-defined search limit.
-            for (auto& item : candidates)
-                if ((item.handler->flags & NArcInfoFlags::kFindSignature) &&
-                    !(item.handler->flags & NArcInfoFlags::kPureStartOpen) && attempt(item, true))
-                    return;
-            // Do not discard handlers just because a signature is absent or
-            // mismatched; some variants need their own structural checks.
-            for (auto& item : candidates)
-                if (attempt(item, false))
-                    return;
-            // Preserve upstream search support for other formats, without
-            // re-running handlers that are explicitly start-only.
-            for (auto& item : candidates)
-                if (!(item.handler->flags & NArcInfoFlags::kPureStartOpen) && attempt(item, true))
-                    return;
+        if (scan)
+            item.scan_tried = true;
+        else
+            item.front_tried = true;
+        const auto& handler = *item.handler;
+        ComPtr<IInArchive> candidate;
+        if (lib.create(&handler.id, &IID_IInArchive, reinterpret_cast<void**>(candidate.GetAddressOf())) != S_OK ||
+            !candidate)
+            return false;
+        // Each attempt owns its callback and volume state; only the successful
+        // one survives the open and remains valid through extraction.
+        ComPtr<IArchiveOpenCallback> callback;
+        auto* volumes = new OpenCallback(progress, password, path,
+                                         split_archive ? logicalPath.filename().wstring() : std::wstring{},
+                                         split_archive ? std::optional<UInt64>{fileSize} : std::nullopt);
+        callback.Attach(volumes);
+        check(stream->Seek(0, FILE_BEGIN, nullptr), "Rewind archive");
+        const auto hr = candidate->Open(stream.Get(), scan ? nullptr : &startOnly, callback.Get());
+        if (hr == S_OK) {
+            format = handler.id;
+            format_name = handler.info.name;
+            default_name = fallback_name(handler, logicalPath);
+            volume_callback = volumes;
+            open_callback = std::move(callback);
+            arc = std::move(candidate);
+            return true;
         }
-        // Raw split data may not contain any recognized inner archive. Preserve
-        // the upstream Split view in automatic mode, rather than hiding it.
-        if (split_archive && requested.empty() && !progress.cancel) {
-            auto handler =
-                std::ranges::find_if(available, [](const Handler& h) { return same_name(h.info.name, L"Split"); });
-            format = handler->id;
-            format_name = handler->info.name;
-            default_name = logicalPath.filename().wstring();
-            arc = split_archive;
-            open_callback = split_callback;
-            return;
-        }
-        throw std::runtime_error(progress.cancel ? "Cancelled" : "Unsupported or damaged archive");
+        candidate->Close();
+        if (progress.cancel)
+            throw std::runtime_error("Cancelled");
+        if (password.requested)
+            throw std::runtime_error(password.value
+                                         ? "Cannot open encrypted archive; check password or archive integrity"
+                                         : "Password required or cancelled");
+        return false;
+    };
+    if (!requested.empty()) {
+        // Explicit format selection bypasses automatic ranking and permits
+        // the handler's own embedded-archive search.
+        for (auto& item : candidates)
+            if (attempt(item, true))
+                return;
+    } else {
+        // First validate signatures at their engine-declared offsets.
+        // Executable stubs marked kPreArc are deferred for SFX recognition.
+        for (auto& item : candidates)
+            if (item.signature && !(item.handler->flags & NArcInfoFlags::kPreArc) && attempt(item, false))
+                return;
+        // Some formats can validate at the end of the file, e.g. disk images.
+        for (auto& item : candidates)
+            if ((item.handler->flags & NArcInfoFlags::kBackwardOpen) && attempt(item, false))
+                return;
+        // Recognize ordinary signature-less formats with an extension hint
+        // by structural validation, not by the filename alone.
+        for (auto& item : candidates)
+            if (item.extension && item.handler->signatures.empty() && !(item.handler->flags & NArcInfoFlags::kPreArc) &&
+                attempt(item, false))
+                return;
+        // Delegate embedded-archive discovery to handlers that advertise it.
+        // nullptr means no application-defined search limit.
+        for (auto& item : candidates)
+            if ((item.handler->flags & NArcInfoFlags::kFindSignature) &&
+                !(item.handler->flags & NArcInfoFlags::kPureStartOpen) && attempt(item, true))
+                return;
+        // Do not discard handlers just because a signature is absent or
+        // mismatched; some variants need their own structural checks.
+        for (auto& item : candidates)
+            if (attempt(item, false))
+                return;
+        // Preserve upstream search support for other formats, without
+        // re-running handlers that are explicitly start-only.
+        for (auto& item : candidates)
+            if (!(item.handler->flags & NArcInfoFlags::kPureStartOpen) && attempt(item, true))
+                return;
     }
+    // Raw split data may not contain any recognized inner archive. Preserve
+    // the upstream Split view in automatic mode, rather than hiding it.
+    if (split_archive && requested.empty() && !progress.cancel) {
+        auto handler =
+            std::ranges::find_if(available, [](const Handler& h) { return same_name(h.info.name, L"Split"); });
+        format = handler->id;
+        format_name = handler->info.name;
+        default_name = logicalPath.filename().wstring();
+        arc = split_archive;
+        open_callback = split_callback;
+        return;
+    }
+    throw std::runtime_error(progress.cancel ? "Cancelled" : "Unsupported or damaged archive");
+}
 Session::~Session() {
-        if (arc)
-            arc->Close();
-        arc.Reset();
-        stream.Reset();
-        if (split_archive)
-            split_archive->Close();
-    }
+    if (arc)
+        arc->Close();
+    arc.Reset();
+    stream.Reset();
+    if (split_archive)
+        split_archive->Close();
+}
 bool Session::has_external_volumes() const noexcept {
     return split_archive || (volume_callback && volume_callback->opened_volume);
 }

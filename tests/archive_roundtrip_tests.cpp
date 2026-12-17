@@ -35,8 +35,8 @@ void roundtrip() {
     constexpr uint64_t timestamp = 132223104000000000ull;
     FILETIME stamp{static_cast<DWORD>(timestamp), static_cast<DWORD>(timestamp >> 32)};
     {
-        auto file = CreateFileW(input.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                0, nullptr);
+        auto file =
+            CreateFileW(input.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         require(file != INVALID_HANDLE_VALUE);
         const bool ok = SetFileTime(file, nullptr, nullptr, &stamp) != FALSE;
         CloseHandle(file);
@@ -91,8 +91,8 @@ void roundtrip() {
     require(nested.format == L"7z" && nested.entries.front().path == L"hello.txt");
     const auto available = formats();
     require(!available.empty());
-    require(std::ranges::any_of(
-        available, [](const FormatInfo& f) { return f.name == L"7z" && f.readable && f.writable; }));
+    require(std::ranges::any_of(available,
+                                [](const FormatInfo& f) { return f.name == L"7z" && f.readable && f.writable; }));
     require(std::ranges::any_of(available, [](const FormatInfo& f) { return f.readable && !f.writable; }));
     for (const auto& format : available) {
         if (!format.writable)
@@ -264,8 +264,7 @@ void roundtrip() {
     const std::array chosen{static_cast<uint32_t>(childIndex - tree.begin())};
     auto selectedOut = root / L"selected";
     extract(arc, selectedOut, p, Conflict::fail, ReadOptions{.indices = chosen});
-    require(fs::exists(selectedOut / L"folder" / L"child.txt") &&
-            !fs::exists(selectedOut / L"folder" / L"empty"));
+    require(fs::exists(selectedOut / L"folder" / L"child.txt") && !fs::exists(selectedOut / L"folder" / L"empty"));
     const auto password = std::wstring(L"test-password");
     const ReadOptions read{.password = [&] { return std::optional{password}; }};
     auto encrypted = root / L"encrypted.7z";
@@ -317,38 +316,29 @@ void roundtrip() {
             auto bytes = read_bytes(target);
             bool badPassword = false;
             try {
-                edit(target, std::array{added}, p, EditOptions{.format = format, .password = [] {
-                                                                   return std::optional{std::wstring(L"bad")};
-                                                               }});
+                edit(target, std::array{added}, p,
+                     EditOptions{.format = format, .password = [] { return std::optional{std::wstring(L"bad")}; }});
             } catch (...) {
                 badPassword = true;
             }
             require(badPassword && read_bytes(target) == bytes);
             edit(target, std::array{added}, p, EditOptions{.format = format, .password = read.password});
             auto entries = list(target, p, read);
-            require(entries.size() == 2 &&
-                    std::ranges::all_of(entries, [](const Entry& e) { return e.encrypted; }));
-            auto original =
-                std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"hello.txt"; });
+            require(entries.size() == 2 && std::ranges::all_of(entries, [](const Entry& e) { return e.encrypted; }));
+            auto original = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"hello.txt"; });
             require(original != entries.end());
-            const std::array replacements{
-                Replacement{static_cast<uint32_t>(original - entries.begin()), added}};
-            edit(target, {}, p,
-                 EditOptions{.format = format, .replacements = replacements, .password = read.password});
+            const std::array replacements{Replacement{static_cast<uint32_t>(original - entries.begin()), added}};
+            edit(target, {}, p, EditOptions{.format = format, .replacements = replacements, .password = read.password});
             entries = list(target, p, read);
-            auto addedEntry =
-                std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"added.txt"; });
+            auto addedEntry = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"added.txt"; });
             require(addedEntry != entries.end());
-            const std::array rename{
-                RenameEntry{static_cast<uint32_t>(addedEntry - entries.begin()), L"renamed.txt"}};
+            const std::array rename{RenameEntry{static_cast<uint32_t>(addedEntry - entries.begin()), L"renamed.txt"}};
             edit(target, {}, p, EditOptions{.format = format, .rename = rename, .password = read.password});
             auto verify = root / (name + L"-out");
             extract(target, verify, p, Conflict::fail, read);
-            require(read_bytes(verify / L"hello.txt") == "added" &&
-                    read_bytes(verify / L"renamed.txt") == "added");
+            require(read_bytes(verify / L"hello.txt") == "added" && read_bytes(verify / L"renamed.txt") == "added");
             entries = list(target, p, read);
-            auto removeEntry =
-                std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"renamed.txt"; });
+            auto removeEntry = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"renamed.txt"; });
             require(removeEntry != entries.end());
             const std::array remove{static_cast<uint32_t>(removeEntry - entries.begin())};
             edit(target, {}, p, EditOptions{.remove = remove, .format = format, .password = read.password});
@@ -469,7 +459,6 @@ void roundtrip() {
     }
     require(refusedEdit);
     test(zip, p, read);
-
 }
 
 }

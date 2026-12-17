@@ -109,8 +109,7 @@ void preferences() {
     require(cfg::parse(cfg::serialize(settings) + "\n[future]\nui=Other\nopen=78,1\n") == settings);
     require(cfg::parse("[appearance]\nscale=0\n[hotkeys]\n" + hk::serialize(keys)) ==
             cfg::Settings{ap::Preferences{}, keys});
-    auto configRoot =
-        fs::temp_directory_path() / (L"chaoszip-config-test-" + std::to_wstring(GetCurrentProcessId()));
+    auto configRoot = fs::temp_directory_path() / (L"chaoszip-config-test-" + std::to_wstring(GetCurrentProcessId()));
     require(fs::create_directory(configRoot));
     struct ConfigCleanup {
         fs::path p;
