@@ -44,7 +44,7 @@ jobs:
           $extractor = Join-Path $env:RUNNER_TEMP '7zr.exe'
           Invoke-WebRequest https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe -OutFile $extractor
           if ((Get-FileHash $extractor -Algorithm SHA256).Hash -ne 'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc') { throw "Extractor checksum mismatch" }
-          $engine = Join-Path $env:RUNNER_TEMP 'chaos-engine'
+          $engine = Join-Path $env:RUNNER_TEMP 'chaoszip-engine'
           & $extractor x $installer "-o$engine" -y
           if ($LASTEXITCODE -ne 0) {
             $fullExtractor = Join-Path $env:ProgramFiles '7-Zip\7z.exe'

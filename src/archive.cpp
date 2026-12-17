@@ -22,7 +22,7 @@
 #include <array>
 #include <string_view>
 
-namespace chaos {
+namespace chaoszip {
 using Microsoft::WRL::ComPtr;
 namespace {
 void check(HRESULT hr, std::string_view operation,
@@ -241,7 +241,7 @@ DWORD attributes(const fs::path& p){
 fs::path temporary_sibling(const fs::path& path){
     GUID id{};check(CoCreateGuid(&id),"Create temporary name");
     wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name temporary file");
-    return path.parent_path()/(std::format(L".chaos-{}.tmp",name));
+    return path.parent_path()/(std::format(L".chaoszip-{}.tmp",name));
 }
 struct StagedFile {
     fs::path temporary;

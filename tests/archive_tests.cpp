@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string_view>
-using namespace chaos;
+using namespace chaoszip;
 void require(bool b,std::source_location where=std::source_location::current()){
     if(!b)throw std::runtime_error(std::format("Test assertion failed at {}:{}",where.file_name(),where.line()));
 }
@@ -20,7 +20,7 @@ int main(int argc,char** argv){
             bool rejected=false;try{(void)safe_relative(p);}catch(...){rejected=true;}require(rejected);
         }
         if(argc>1 && std::string_view(argv[1])=="roundtrip"){
-            auto root=fs::temp_directory_path()/(L"chaos-test-"+std::to_wstring(GetCurrentProcessId()));
+            auto root=fs::temp_directory_path()/(L"chaoszip-test-"+std::to_wstring(GetCurrentProcessId()));
             require(fs::create_directory(root));
             struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
             auto input=root/L"hello.txt",arc=root/L"sample.7z",out=root/L"output";

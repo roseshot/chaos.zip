@@ -29,6 +29,10 @@ search. The source and DLL must be from the same official release.
 
 ## Architecture
 
+The root C++ namespace and CMake project are `chaoszip`; CMake targets are
+`chaoszip`, `chaoszip_archive` and `chaoszip_tests`. The product and executable
+retain their `chaos.zip` branding.
+
 - Win32 window, native virtual ListView, Direct2D/DirectWrite header,
   owner-drawn command buttons, documented DWM attributes, system theme via
   Windows.UI.ViewManagement, native file dialogs, Per-Monitor V2 DPI.

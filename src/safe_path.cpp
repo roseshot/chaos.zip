@@ -6,7 +6,7 @@
 #include <string_view>
 #include <ranges>
 
-namespace chaos {
+namespace chaoszip {
 fs::path safe_relative(std::wstring name) {
     std::ranges::replace(name, L'/', L'\\');
     if (name.empty() || name.front() == L'\\' || name.back() == L'\\')

@@ -14,3 +14,9 @@ limits, or lint/approval gates to enforce style.
 
 Use C++23 facilities when the corresponding C++26 additions are not
 available. Do not rewrite working code solely to claim a newer standard.
+
+Use `chaoszip` as the root C++ namespace; nested namespaces use
+`chaoszip::archive`, `chaoszip::ui`, or other appropriate component names.
+Internal CMake identifiers use `chaoszip` (`chaoszip_archive`,
+`chaoszip_tests`, `chaoszip::archive`, `chaoszip::app`). The public product
+and executable remain `chaos.zip` and `chaos.zip.exe`.

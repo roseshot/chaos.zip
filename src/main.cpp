@@ -22,7 +22,7 @@
 #include <chrono>
 
 using Microsoft::WRL::ComPtr;
-using namespace chaos;
+using namespace chaoszip;
 namespace {
 enum {Open=100,Create,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage};
 struct State {
@@ -220,7 +220,7 @@ void start(State& s,std::wstring text,Job job){
 }
 void open_archive(State& s,fs::path path){
     start(s,L"Reading archive",[&s,path=std::move(path)]{
-        auto data=chaos::list(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});s.pending=std::move(data);s.pendingPath=path;
+        auto data=chaoszip::list(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});s.pending=std::move(data);s.pendingPath=path;
     });
 }
 void command(State& s,int id){
@@ -245,8 +245,8 @@ void command(State& s,int id){
                 std::optional<std::wstring>& value;
                 ~Wipe(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
             } wipe{options.password};
-            chaos::create(dest,files,s.progress,conflict,options);
-            auto data=chaos::list(dest,s.progress,ReadOptions{.password=[&options]{return options.password;}});
+            chaoszip::create(dest,files,s.progress,conflict,options);
+            auto data=chaoszip::list(dest,s.progress,ReadOptions{.password=[&options]{return options.password;}});
             s.pending=std::move(data);s.pendingPath=dest;
         });
     }
@@ -282,9 +282,9 @@ void command(State& s,int id){
         int choice=IDCANCEL;
         if(FAILED(TaskDialogIndirect(&config,&choice,nullptr,nullptr)) || choice==IDCANCEL)return;
         auto conflict=choice==201?Conflict::replace:choice==203?Conflict::rename:Conflict::skip;
-        start(s,L"Extracting",[&s,source,dest,conflict,indices=std::move(indices)]{chaos::extract(source,dest,s.progress,conflict,ReadOptions{.password=prompt_for(s.hwnd),.indices=indices});});
+        start(s,L"Extracting",[&s,source,dest,conflict,indices=std::move(indices)]{chaoszip::extract(source,dest,s.progress,conflict,ReadOptions{.password=prompt_for(s.hwnd),.indices=indices});});
     }
-    if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaos::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});});}
+    if(id==Test && !s.current.empty()){auto path=s.current;start(s,L"Testing integrity",[&s,path]{chaoszip::test(path,s.progress,ReadOptions{.password=prompt_for(s.hwnd)});});}
 }
 LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -381,7 +381,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
     State s;
-    WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"ChaosZip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
     if(!hwnd)return 1;ShowWindow(hwnd,show);UpdateWindow(hwnd);

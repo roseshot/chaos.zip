@@ -8,7 +8,7 @@
 #include <functional>
 #include <optional>
 
-namespace chaos {
+namespace chaoszip {
 namespace fs = std::filesystem;
 struct Entry {
     std::wstring path;
