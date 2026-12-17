@@ -145,8 +145,7 @@ void layout(State& s) {
     TabCtrl_SetItemSize(s.window.tabBar, s.render.px(168), s.render.px(27));
     MoveWindow(s.window.tabBar, margin, navY, usable, s.render.px(32), TRUE);
     navY += s.render.px(38);
-    int searchWidth = std::max(1, std::min(s.render.px(220), usable / 3)),
-        upWidth = std::min(upMinimum, usable / 4);
+    int searchWidth = std::max(1, std::min(s.render.px(220), usable / 3)), upWidth = std::min(upMinimum, usable / 4);
     MoveWindow(s.window.up, margin, navY, upWidth, s.render.px(30), TRUE);
     MoveWindow(s.window.address, margin + upWidth + gap, navY, std::max(1, usable - upWidth - searchWidth - 2 * gap),
                s.render.px(30), TRUE);

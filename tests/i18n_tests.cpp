@@ -102,9 +102,10 @@ void internationalization() {
         require(i18n::parse_preference(i18n::tag(item.preference)) == item.preference);
         require(i18n::resolve(item.preference, {}) == item.language);
         const auto parsed = config::parse(std::string("[general]\nlanguage=") + std::string(item.tag) + "\n");
-        require(parsed.language == item.preference && config::parse(config::serialize(parsed)).language == item.preference);
+        require(parsed.language == item.preference &&
+                config::parse(config::serialize(parsed)).language == item.preference);
         require(i18n::rtl(item.language) == (item.language == Language::ar_sa || item.language == Language::he_il ||
-                                            item.language == Language::fa_ir));
+                                             item.language == Language::fa_ir));
         const std::wstring_view windows_name(item.windows_name);
         require(i18n::resolve(Preference::system, std::span(&windows_name, 1)) == item.language);
     }
