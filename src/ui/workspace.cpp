@@ -9,17 +9,17 @@ namespace chaoszip::ui {
 void show_page(State& s) {
     s.workspace.active().pageStart = std::min(s.workspace.active().pageStart, s.workspace.active().rows.size());
     size_t count = std::min(pageSize, s.workspace.active().rows.size() - s.workspace.active().pageStart);
-    ListView_SetItemCountEx(s.list, static_cast<int>(count), 0);
-    ListView_SetItemState(s.list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemCountEx(s.window.list, static_cast<int>(count), 0);
+    ListView_SetItemState(s.window.list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     if (count)
-        ListView_EnsureVisible(s.list, 0, FALSE);
-    EnableWindow(s.previous, !s.busy && s.workspace.active().pageStart > 0);
-    EnableWindow(s.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
+        ListView_EnsureVisible(s.window.list, 0, FALSE);
+    EnableWindow(s.window.previous, !s.busy && s.workspace.active().pageStart > 0);
+    EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
     auto text = std::format(L"{}–{} / {} shown  •  {} archive items", count ? s.workspace.active().pageStart + 1 : 0,
                             s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
                             s.workspace.active().entries.size());
-    SetWindowTextW(s.status, text.c_str());
-    InvalidateRect(s.list, nullptr, TRUE);
+    SetWindowTextW(s.window.status, text.c_str());
+    InvalidateRect(s.window.list, nullptr, TRUE);
 }
 void publish_view(State& s) {
     s.workspace.active().rows = std::move(s.result.pendingRows);
@@ -28,13 +28,13 @@ void publish_view(State& s) {
     s.workspace.active().sortColumn = s.result.viewSort;
     s.workspace.active().descending = s.result.viewDescending;
     s.resetting = true;
-    SetWindowTextW(s.search, s.workspace.active().query.c_str());
+    SetWindowTextW(s.window.search, s.workspace.active().query.c_str());
     s.resetting = false;
     s.workspace.active().pageStart = 0;
     auto address =
         s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
-    SetWindowTextW(s.address, address.c_str());
-    EnableWindow(s.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
+    SetWindowTextW(s.window.address, address.c_str());
+    EnableWindow(s.window.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
     show_page(s);
 }
 void rebuild(State& s, std::wstring directory, std::wstring query, int column, bool descending) {
@@ -61,7 +61,7 @@ void navigate(State& s, std::wstring path) {
 }
 std::vector<BrowserRow> selected_rows(State& s) {
     std::vector<BrowserRow> rows;
-    for (int i = -1; (i = ListView_GetNextItem(s.list, i, LVNI_SELECTED)) != -1;) {
+    for (int i = -1; (i = ListView_GetNextItem(s.window.list, i, LVNI_SELECTED)) != -1;) {
         auto index = s.workspace.active().pageStart + static_cast<size_t>(i);
         if (index < s.workspace.active().rows.size())
             rows.push_back(s.workspace.active().rows[index]);
@@ -82,7 +82,7 @@ void open_folder(State& s, int item) {
             try {
                 open_entry(s, s.workspace.active().rows[index], false);
             } catch (const std::exception& e) {
-                MessageBoxW(s.hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+                MessageBoxW(s.window.hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
             }
     }
 }
@@ -95,40 +95,40 @@ std::wstring tab_title(const ArchiveView& view) {
     return name;
 }
 void sync_tabs(State& s) {
-    if (!s.tabBar)
+    if (!s.window.tabBar)
         return;
-    TabCtrl_DeleteAllItems(s.tabBar);
+    TabCtrl_DeleteAllItems(s.window.tabBar);
     for (size_t i = 0; i < s.workspace.count(); ++i) {
         auto title = tab_title(s.workspace.view(i));
         TCITEMW item{};
         item.mask = TCIF_TEXT;
         item.pszText = title.data();
-        TabCtrl_InsertItem(s.tabBar, static_cast<int>(i), &item);
+        TabCtrl_InsertItem(s.window.tabBar, static_cast<int>(i), &item);
     }
-    TabCtrl_SetCurSel(s.tabBar, static_cast<int>(s.workspace.active_index()));
-    InvalidateRect(s.tabBar, nullptr, TRUE);
+    TabCtrl_SetCurSel(s.window.tabBar, static_cast<int>(s.workspace.active_index()));
+    InvalidateRect(s.window.tabBar, nullptr, TRUE);
 }
 void restore_tab_view(State& s) {
-    KillTimer(s.hwnd, 2);
+    KillTimer(s.window.hwnd, 2);
     s.resetting = true;
-    SetWindowTextW(s.search, s.workspace.active().query.c_str());
+    SetWindowTextW(s.window.search, s.workspace.active().query.c_str());
     s.resetting = false;
     auto address =
         s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
-    SetWindowTextW(s.address, address.c_str());
+    SetWindowTextW(s.window.address, address.c_str());
     show_page(s);
     if (s.workspace.active().current.empty())
-        SetWindowTextW(s.status, L"Open an archive or create a new one.");
+        SetWindowTextW(s.window.status, L"Open an archive or create a new one.");
     else {
         try {
             check_revision(s.workspace.active().current, s.workspace.active().currentRevision);
         } catch (...) {
-            SetWindowTextW(s.status, L"Archive changed on disk. Refresh before using this tab.");
+            SetWindowTextW(s.window.status, L"Archive changed on disk. Refresh before using this tab.");
         }
     }
     sync_tabs(s);
     controls(s);
-    InvalidateRect(s.hwnd, nullptr, FALSE);
+    InvalidateRect(s.window.hwnd, nullptr, FALSE);
 }
 void switch_tab(State& s, size_t index) {
     if (!s.busy && s.workspace.select(index))

@@ -13,7 +13,7 @@ void open_archive(State& s, fs::path path, std::wstring format) {
         return;
     }
     start(s, L"Reading archive", [&s, path = std::move(path), format = std::move(format)] {
-        load_pending(s, path, ReadOptions{.password = prompt_for(s.hwnd), .format = format});
+        load_pending(s, path, ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
         s.result.transition = PendingResult::Transition::normal;
     });
 }
@@ -49,7 +49,7 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
         return;
     if (!nested &&
         MessageBoxW(
-            s.hwnd,
+            s.window.hwnd,
             L"Open a temporary copy using the Windows associated application? Files from an untrusted archive may be unsafe. Changes are saved to the archive only by an explicit Write back command.",
             L"Open archive entry", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return;
@@ -66,14 +66,14 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
               chaoszip::extract(
                   source, temp->path, s.task.progress(), Conflict::fail,
                   ReadOptions{
-                      .password = prompt_for(s.hwnd), .indices = chosen, .format = format, .restore_metadata = false});
+                      .password = prompt_for(s.window.hwnd), .indices = chosen, .format = format, .restore_metadata = false});
               auto file = temp->path / relative;
               if (!fs::is_regular_file(file))
                   throw std::runtime_error("Archive entry did not produce a regular file");
               if (s.task.progress().cancel)
                   throw std::runtime_error("Cancelled");
               if (nested) {
-                  load_pending(s, file, ReadOptions{.password = prompt_for(s.hwnd)});
+                  load_pending(s, file, ReadOptions{.password = prompt_for(s.window.hwnd)});
                   s.result.transition = PendingResult::Transition::nested;
               } else {
                   if (s.workspace.active().parents.empty())
@@ -89,7 +89,7 @@ void open_parent(State& s) {
         return;
     auto parent = s.workspace.active().parents.back();
     start(s, L"Returning to parent archive", [&s, parent = std::move(parent)] {
-        load_pending(s, parent.path, ReadOptions{.password = prompt_for(s.hwnd), .format = parent.format},
+        load_pending(s, parent.path, ReadOptions{.password = prompt_for(s.window.hwnd), .format = parent.format},
                      ViewPolicy::reset, &parent);
         s.result.transition = PendingResult::Transition::parent;
     });
@@ -97,20 +97,20 @@ void open_parent(State& s) {
 void create_from(State& s, std::vector<fs::path> files) {
     if (s.busy || files.empty())
         return;
-    auto options = ask_create_options(s.hwnd, s.config.size_units);
+    auto options = ask_create_options(s.window.hwnd, s.settings.values().size_units);
     if (!options)
         return;
-    auto dest = save_file(s.hwnd, options->options.format, options->extension);
+    auto dest = save_file(s.window.hwnd, options->options.format, options->extension);
     if (dest.empty())
         return;
     auto conflict = Conflict::fail;
     if (fs::exists(dest)) {
         if (options->options.volume_bytes) {
-            MessageBoxW(s.hwnd, L"Choose an unused base name for numbered volumes.", L"Create archive",
+            MessageBoxW(s.window.hwnd, L"Choose an unused base name for numbered volumes.", L"Create archive",
                         MB_ICONINFORMATION);
             return;
         }
-        if (MessageBoxW(s.hwnd, L"Replace the existing archive after creation succeeds?", L"Create archive",
+        if (MessageBoxW(s.window.hwnd, L"Replace the existing archive after creation succeeds?", L"Create archive",
                         MB_YESNO | MB_ICONQUESTION) != IDYES)
             return;
         conflict = Conflict::replace;
@@ -139,7 +139,7 @@ void add_from(State& s, std::vector<fs::path> files) {
     if (s.busy || s.workspace.active().current.empty() || files.empty() || !s.workspace.active().parents.empty())
         return;
     int replace =
-        MessageBoxW(s.hwnd, L"Replace existing files with the same archive path? Choose No to skip conflicts.",
+        MessageBoxW(s.window.hwnd, L"Replace existing files with the same archive path? Choose No to skip conflicts.",
                     L"Add to archive", MB_YESNOCANCEL | MB_ICONQUESTION);
     if (replace == IDCANCEL)
         return;
@@ -152,7 +152,7 @@ void add_from(State& s, std::vector<fs::path> files) {
           [&s, source, stamp, directory = std::move(directory), files = std::move(files), conflict,
            format = std::move(format)] {
               check_revision(source, stamp);
-              auto password = operation_password(s.hwnd);
+              auto password = operation_password(s.window.hwnd);
               chaoszip::edit(
                   source, files, s.task.progress(),
                   EditOptions{.directory = directory, .conflict = conflict, .format = format, .password = password});
@@ -167,7 +167,7 @@ void dropped(State& s, std::vector<fs::path> paths) {
         const TASKDIALOG_BUTTON buttons[] = {{401, L"Open as archive"}, {402, L"Create a new archive"}};
         TASKDIALOGCONFIG cfg{};
         cfg.cbSize = sizeof(cfg);
-        cfg.hwndParent = s.hwnd;
+        cfg.hwndParent = s.window.hwnd;
         cfg.pszWindowTitle = L"chaos.zip";
         cfg.pszMainInstruction = L"Open or compress the dropped file?";
         cfg.pButtons = buttons;
@@ -195,7 +195,7 @@ void dropped(State& s, std::vector<fs::path> paths) {
         buttons.push_back({403, L"Add to current archive"});
     TASKDIALOGCONFIG cfg{};
     cfg.cbSize = sizeof(cfg);
-    cfg.hwndParent = s.hwnd;
+    cfg.hwndParent = s.window.hwnd;
     cfg.pszWindowTitle = L"chaos.zip";
     cfg.pszMainInstruction = L"What should happen to the dropped files?";
     cfg.pButtons = buttons.data();

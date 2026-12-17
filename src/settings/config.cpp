@@ -127,7 +127,9 @@ void save(const fs::path& path, const Settings& settings) {
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING))
         throw std::runtime_error("Cannot publish portable configuration");
 }
-void save_section(const fs::path& path, const Settings& settings, Section section) {
+namespace {
+template<class Change>
+Settings update_config(const fs::path& path, Change change) {
     auto name = L"Local\\" + instance::scope(fs::absolute(path).parent_path()) + L".config";
     struct Lock {
         HANDLE mutex{};
@@ -146,21 +148,34 @@ void save_section(const fs::path& path, const Settings& settings, Section sectio
         throw std::runtime_error("Configuration is busy");
     lock.owned = true;
     auto current = load(path);
-    switch (section) {
-    case Section::general:
-        current.single_instance = settings.single_instance;
-        break;
-    case Section::appearance:
-        current.appearance = settings.appearance;
-        break;
-    case Section::hotkeys:
-        current.hotkeys = settings.hotkeys;
-        break;
-    case Section::size_units:
-        current.size_units = settings.size_units;
-        break;
-    }
+    change(current);
     save(path, current);
+    return current;
 }
+}
+void save_section(const fs::path& path, const Settings& settings, Section section) {
+    (void)update_config(path, [&](Settings& current) {
+        switch (section) {
+        case Section::general:
+            current.single_instance = settings.single_instance;
+            break;
+        case Section::appearance:
+            current.appearance = settings.appearance;
+            break;
+        case Section::hotkeys:
+            current.hotkeys = settings.hotkeys;
+            break;
+        case Section::size_units:
+            current.size_units = settings.size_units;
+            break;
+        }
+    });
+}
+bool toggle_single_instance(const fs::path& path) {
+    return update_config(path, [](Settings& current) {
+        current.single_instance = !current.single_instance;
+    }).single_instance;
+}
+
 
 }

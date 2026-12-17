@@ -9,34 +9,34 @@
 namespace chaoszip::ui {
 void controls(State& s) {
     const bool opened = !s.workspace.active().current.empty();
-    EnableWindow(s.buttons[Open - Open], !s.busy);
-    EnableWindow(s.buttons[Create - Open], !s.busy);
+    EnableWindow(s.window.buttons[Open - Open], !s.busy);
+    EnableWindow(s.window.buttons[Create - Open], !s.busy);
     for (int id : {Extract, Test})
-        EnableWindow(s.buttons[id - Open], !s.busy && opened);
+        EnableWindow(s.window.buttons[id - Open], !s.busy && opened);
     for (int id : {Add, Remove})
-        EnableWindow(s.buttons[id - Open], !s.busy && opened && s.workspace.active().parents.empty());
-    EnableWindow(s.buttons[Cancel - Open], s.busy);
-    EnableWindow(s.search, !s.busy && opened);
-    EnableWindow(s.list, !s.busy);
-    EnableWindow(s.tabBar, !s.busy);
-    EnableWindow(s.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
-    EnableWindow(s.previous, !s.busy && s.workspace.active().pageStart > 0);
-    EnableWindow(s.next, !s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size());
-    if (s.menu) {
+        EnableWindow(s.window.buttons[id - Open], !s.busy && opened && s.workspace.active().parents.empty());
+    EnableWindow(s.window.buttons[Cancel - Open], s.busy);
+    EnableWindow(s.window.search, !s.busy && opened);
+    EnableWindow(s.window.list, !s.busy);
+    EnableWindow(s.window.tabBar, !s.busy);
+    EnableWindow(s.window.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
+    EnableWindow(s.window.previous, !s.busy && s.workspace.active().pageStart > 0);
+    EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size());
+    if (s.window.menu) {
         for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab, SingleInstance})
-            EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
+            EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
         for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll,
                        CopyPaths, Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})
-            EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && opened ? MF_ENABLED : MF_GRAYED));
+            EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy && opened ? MF_ENABLED : MF_GRAYED));
         for (int id : {Add, Remove, Rename, NewFolder})
-            EnableMenuItem(s.menu, id,
+            EnableMenuItem(s.window.menu, id,
                            MF_BYCOMMAND |
                                (!s.busy && opened && s.workspace.active().parents.empty() ? MF_ENABLED : MF_GRAYED));
         for (int id : {NextTab, PreviousTab})
-            EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && s.workspace.count() > 1 ? MF_ENABLED : MF_GRAYED));
-        EnableMenuItem(s.menu, PreviousPage,
+            EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy && s.workspace.count() > 1 ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(s.window.menu, PreviousPage,
                        MF_BYCOMMAND | (!s.busy && s.workspace.active().pageStart > 0 ? MF_ENABLED : MF_GRAYED));
-        EnableMenuItem(s.menu, NextPage,
+        EnableMenuItem(s.window.menu, NextPage,
                        MF_BYCOMMAND |
                            (!s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size()
                                 ? MF_ENABLED
@@ -45,9 +45,9 @@ void controls(State& s) {
             !s.busy && opened && s.workspace.active().parents.empty() && s.workspace.active().externalCopy &&
             s.workspace.active().externalCopy->archive == s.workspace.active().current &&
             s.workspace.active().externalCopy->archiveRevision == s.workspace.active().currentRevision;
-        EnableMenuItem(s.menu, WriteBack, MF_BYCOMMAND | (writeBack ? MF_ENABLED : MF_GRAYED));
-        EnableMenuItem(s.menu, Cancel, MF_BYCOMMAND | (s.busy ? MF_ENABLED : MF_GRAYED));
-        DrawMenuBar(s.hwnd);
+        EnableMenuItem(s.window.menu, WriteBack, MF_BYCOMMAND | (writeBack ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(s.window.menu, Cancel, MF_BYCOMMAND | (s.busy ? MF_ENABLED : MF_GRAYED));
+        DrawMenuBar(s.window.hwnd);
     }
 }
 void load_pending(State& s, const fs::path& path, const ReadOptions& options, ViewPolicy policy,
@@ -80,22 +80,22 @@ void load_pending(State& s, const fs::path& path, const ReadOptions& options, Vi
 void start(State& s, std::wstring text, Job job) {
     if (s.busy)
         return;
-    KillTimer(s.hwnd, 2);
+    KillTimer(s.window.hwnd, 2);
     s.result = PendingResult{};
     s.telemetry = TransferSample{};
     s.message = std::move(text);
     s.telemetry.sampled = std::chrono::steady_clock::now();
-    if (!SetTimer(s.hwnd, 1, 100, nullptr))
+    if (!SetTimer(s.window.hwnd, 1, 100, nullptr))
         throw std::runtime_error("Cannot schedule archive task");
     try {
         s.task.start(std::move(job));
     } catch (...) {
-        KillTimer(s.hwnd, 1);
+        KillTimer(s.window.hwnd, 1);
         throw;
     }
     s.busy = true;
-    SendMessageW(s.meter, PBM_SETPOS, 0, 0);
-    SetWindowTextW(s.metrics, L"");
+    SendMessageW(s.window.meter, PBM_SETPOS, 0, 0);
+    SetWindowTextW(s.window.metrics, L"");
     controls(s);
 }
 std::wstring eta_text(double seconds) {
@@ -160,25 +160,25 @@ void update_progress(State& s) {
             status += eta_text(static_cast<double>(total - done) / s.telemetry.workRate);
     } else if (unit == ProgressUnit::items)
         status += std::format(L"  {} items", done);
-    SendMessageW(s.meter, PBM_SETPOS, static_cast<WPARAM>(1000 * fraction), 0);
-    SetWindowTextW(s.status, status.c_str());
+    SendMessageW(s.window.meter, PBM_SETPOS, static_cast<WPARAM>(1000 * fraction), 0);
+    SetWindowTextW(s.window.status, status.c_str());
     auto free = s.task.progress().free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.config.size_units),
-                            display::rate_text(s.telemetry.readRate, s.config.size_units),
-                            display::size_text(written, s.config.size_units),
-                            display::rate_text(s.telemetry.writeRate, s.config.size_units));
+    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.settings.values().size_units),
+                            display::rate_text(s.telemetry.readRate, s.settings.values().size_units),
+                            display::size_text(written, s.settings.values().size_units),
+                            display::rate_text(s.telemetry.writeRate, s.settings.values().size_units));
     if (free != Progress::unknown_space)
-        info += L"  •  Free " + display::size_text(free, s.config.size_units);
+        info += L"  •  Free " + display::size_text(free, s.settings.values().size_units);
     if (resources.total_memory)
-        info += L"  •  RAM available " + display::size_text(resources.available_memory, s.config.size_units);
-    SetWindowTextW(s.metrics, info.c_str());
+        info += L"  •  RAM available " + display::size_text(resources.available_memory, s.settings.values().size_units);
+    SetWindowTextW(s.window.metrics, info.c_str());
 }
 // All open requests are processed by the UI thread, not the WM_COPYDATA
 // callback. A busy worker or modal dialog delays the queue without losing paths.
 void poll_job(State& state) {
     auto* s = &state;
-    auto hwnd = s->hwnd;
+    auto hwnd = s->window.hwnd;
     if (!s->busy)
         return;
     if (s->task.ready()) {
@@ -214,7 +214,7 @@ void poll_job(State& state) {
             if (s->result.pendingView)
                 publish_view(*s);
             else
-                SetWindowTextW(s->status, L"Completed");
+                SetWindowTextW(s->window.status, L"Completed");
             if (s->result.pendingReady)
                 sync_tabs(*s);
             if (!s->result.pendingExternal.empty()) {
@@ -235,14 +235,14 @@ void poll_job(State& state) {
                         s->result.pendingTemp->path.clear();
                         if (s->result.pendingExternalCopy)
                             s->workspace.active().externalCopy = std::move(s->result.pendingExternalCopy);
-                        SetWindowTextW(s->status, message.c_str());
+                        SetWindowTextW(s->window.status, message.c_str());
                     } else
                         MessageBoxW(hwnd, L"Windows could not open the extracted file.", L"chaos.zip", MB_ICONERROR);
                 }
             }
             if (auto warnings = s->task.progress().metadata_warnings.load(); warnings) {
                 auto msg = std::format(L"Completed with {} metadata restoration warnings.", warnings);
-                SetWindowTextW(s->status, msg.c_str());
+                SetWindowTextW(s->window.status, msg.c_str());
             }
             s->result.pendingTemp.reset();
             s->result.pendingExternal.clear();
@@ -254,9 +254,9 @@ void poll_job(State& state) {
             s->result.pendingExternal.clear();
             s->result.pendingExternalCopy.reset();
             s->resetting = true;
-            SetWindowTextW(s->search, s->workspace.active().query.c_str());
+            SetWindowTextW(s->window.search, s->workspace.active().query.c_str());
             s->resetting = false;
-            SetWindowTextW(s->status, s->task.progress().cancel ? L"Cancelled" : L"Operation failed");
+            SetWindowTextW(s->window.status, s->task.progress().cancel ? L"Cancelled" : L"Operation failed");
             if (!s->task.progress().cancel) {
                 try {
                     std::rethrow_exception(error);
@@ -272,8 +272,8 @@ void poll_job(State& state) {
             DestroyWindow(hwnd);
             return;
         }
-        SendMessageW(s->meter, PBM_SETPOS, 0, 0);
-        SetWindowTextW(s->metrics, L"");
+        SendMessageW(s->window.meter, PBM_SETPOS, 0, 0);
+        SetWindowTextW(s->window.metrics, L"");
         controls(*s);
         InvalidateRect(hwnd, nullptr, FALSE);
     } else if (s->task.running())

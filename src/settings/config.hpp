@@ -22,4 +22,5 @@ void save(const std::filesystem::path&, const Settings&);
 enum class Section { general, appearance, hotkeys, size_units };
 // Update just the changed section under a cross-process lock.
 void save_section(const std::filesystem::path&, const Settings&, Section);
+[[nodiscard]] bool toggle_single_instance(const std::filesystem::path&);
 }

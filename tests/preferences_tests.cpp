@@ -1,4 +1,5 @@
 #include "settings/config.hpp"
+#include "settings/session.hpp"
 #include "model/size_text.hpp"
 #include "platform/instance.hpp"
 #include <Windows.h>
@@ -157,6 +158,27 @@ void preferences() {
     }
     require(saveRejected && cfg::load(config) == cfg::Settings{});
     require(std::distance(fs::directory_iterator(configRoot), fs::directory_iterator{}) == 1);
+    cfg::Session first, second;
+    first.open(config);
+    second.open(config);
+    require(!first.load_failed() && first.values() == cfg::Settings{});
+    require(first.toggle_single_instance());
+    require(second.toggle_size_units());
+    require(cfg::load(config).single_instance && cfg::load(config).size_units == si);
+    auto newAppearance = prefs;
+    newAppearance.ui_pt = 21;
+    require(first.set_appearance(newAppearance));
+    require(second.set_hotkeys(keys));
+    auto combined = cfg::load(config);
+    require(combined.appearance == newAppearance && combined.hotkeys == keys &&
+            combined.single_instance && combined.size_units == si);
+    require(!second.toggle_single_instance()); // Read latest disk preference.
+    require(!cfg::load(config).single_instance);
+    cfg::Session unsaved;
+    unsaved.open(configRoot / L"missing" / cfg::filename);
+    require(!unsaved.toggle_size_units() && unsaved.values().size_units == si);
+    require(!unsaved.set_appearance(newAppearance) && unsaved.values().appearance == newAppearance);
+
 }
 
 }

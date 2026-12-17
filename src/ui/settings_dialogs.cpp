@@ -9,18 +9,11 @@ namespace chaoszip::ui {
 bool apply_appearance(State& s, const ap::Preferences& p) {
     if (!ap::valid(p))
         throw std::invalid_argument("Font sizes must be 6–72 pt; interface scale 50–300%");
-    s.config.appearance = p;
+    const bool saved = s.settings.set_appearance(p);
     update_fonts(s);
     theme(s);
     layout(s);
-    try {
-        if (s.configPath.empty())
-            return false;
-        cfg::save_section(s.configPath, s.config, cfg::Section::appearance);
-        return true;
-    } catch (...) {
-        return false;
-    }
+    return saved;
 }
 void set_appearance_fields(HWND dlg, const ap::Preferences& p) {
     for (auto [id, value] : {std::pair{IDC_UI_FONT, p.ui}, std::pair{IDC_LIST_FONT, p.list},
@@ -41,7 +34,7 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         s = reinterpret_cast<State*>(lp);
         SetWindowLongPtrW(dlg, DWLP_USER, lp);
         try {
-            auto fonts = installed_fonts(*s);
+            auto fonts = installed_fonts(s->render);
             for (int id : {IDC_UI_FONT, IDC_LIST_FONT, IDC_CJK_FONT, IDC_MONO_FONT}) {
                 const auto& names = id == IDC_MONO_FONT ? fonts.mono : fonts.all;
                 if (id == IDC_LIST_FONT || id == IDC_CJK_FONT)
@@ -53,7 +46,7 @@ INT_PTR CALLBACK appearance_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                 SendDlgItemMessageW(dlg, IDC_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
             for (auto label : {L"Proportional", L"Tabular numerals", L"Latin + digits monospace"})
                 SendDlgItemMessageW(dlg, IDC_MONO_MODE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-            set_appearance_fields(dlg, s->config.appearance);
+            set_appearance_fields(dlg, s->settings.values().appearance);
         } catch (...) {
             EndDialog(dlg, IDCANCEL);
         }
@@ -240,14 +233,10 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
                 if (!hk::valid(data->draft))
                     throw std::runtime_error("Invalid or duplicate keyboard shortcut");
                 auto& s = data->state;
-                s.config.hotkeys = data->draft;
-                update_shortcut_labels(s, s.menu);
-                DrawMenuBar(s.hwnd);
-                try {
-                    if (s.configPath.empty())
-                        throw std::runtime_error("No portable configuration path");
-                    cfg::save_section(s.configPath, s.config, cfg::Section::hotkeys);
-                } catch (...) {
+                const bool saved = s.settings.set_hotkeys(data->draft);
+                update_shortcut_labels(s, s.window.menu);
+                DrawMenuBar(s.window.hwnd);
+                if (!saved) {
                     MessageBoxW(
                         dlg, L"Shortcuts applied for this session, but the portable configuration could not be saved.",
                         L"Keyboard shortcuts", MB_ICONWARNING);
@@ -263,12 +252,12 @@ INT_PTR CALLBACK shortcuts_dialog(HWND dlg, UINT message, WPARAM wp, LPARAM lp) 
     return FALSE;
 }
 void show_appearance_dialog(State& s) {
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_APPEARANCE), s.hwnd, appearance_dialog,
+    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_APPEARANCE), s.window.hwnd, appearance_dialog,
                     reinterpret_cast<LPARAM>(&s));
 }
 void show_shortcut_dialog(State& s) {
-    ShortcutDialog data{s, s.config.hotkeys};
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.hwnd, shortcuts_dialog,
+    ShortcutDialog data{s, s.settings.values().hotkeys};
+    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.window.hwnd, shortcuts_dialog,
                     reinterpret_cast<LPARAM>(&data));
 }
 bool dispatch_shortcut(State& s, const MSG& message) {
@@ -276,22 +265,22 @@ bool dispatch_shortcut(State& s, const MSG& message) {
         return false;
     if (message.wParam > 0xfe || win_key_held())
         return false;
-    if (message.hwnd != s.hwnd && !IsChild(s.hwnd, message.hwnd))
+    if (message.hwnd != s.window.hwnd && !IsChild(s.window.hwnd, message.hwnd))
         return false;
     hk::Chord chord{static_cast<uint16_t>(message.wParam), held_modifiers()};
-    auto action = hk::lookup(s.config.hotkeys, chord);
+    auto action = hk::lookup(s.settings.values().hotkeys, chord);
     if (!action)
         return false;
     auto index = action_index(*action);
     auto id = shortcutCommands[index];
     auto focus = GetFocus();
-    if (hk::commands()[index].list_only && focus != s.list)
+    if (hk::commands()[index].list_only && focus != s.window.list)
         return false;
     if (s.busy && id != Cancel && id != ExitApp)
         return false;
     if (id == Cancel && !s.busy)
         return false;
-    if (focus == s.search || focus == s.address) {
+    if (focus == s.window.search || focus == s.window.address) {
         if (id != NextTab && id != PreviousTab && hk::native_edit_key(chord))
             return false;
     }
@@ -308,7 +297,7 @@ bool dispatch_shortcut(State& s, const MSG& message) {
         return false;
     // Consume repeats so one held key cannot reopen modal dialogs or repeat deletion.
     if ((message.lParam & (static_cast<LPARAM>(1) << 30)) == 0)
-        SendMessageW(s.hwnd, WM_COMMAND, id, 0);
+        SendMessageW(s.window.hwnd, WM_COMMAND, id, 0);
     return true;
 }
 }

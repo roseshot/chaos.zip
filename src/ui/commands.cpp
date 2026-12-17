@@ -24,7 +24,7 @@ std::wstring menu_label(const State& s, int id, std::wstring text) {
         text.resize(tab);
     auto command = std::ranges::find(shortcutCommands, id);
     if (command != shortcutCommands.end()) {
-        auto chord = s.config.hotkeys[static_cast<size_t>(command - shortcutCommands.begin())];
+        auto chord = s.settings.values().hotkeys[static_cast<size_t>(command - shortcutCommands.begin())];
         if (chord.key)
             text += L"\t" + hk::label(chord);
     }
@@ -61,18 +61,15 @@ void command(State& s, int id) {
         return;
     }
     if (id == ExitApp) {
-        SendMessageW(s.hwnd, WM_CLOSE, 0, 0);
+        SendMessageW(s.window.hwnd, WM_CLOSE, 0, 0);
         return;
     }
     if (s.busy)
         return;
     if (id == SingleInstance) {
-        auto desired = cfg::load(s.configPath);
-        desired.single_instance = !desired.single_instance;
-        cfg::save_section(s.configPath, desired, cfg::Section::general);
-        s.config.single_instance = desired.single_instance;
-        CheckMenuItem(s.menu, SingleInstance, MF_BYCOMMAND | (desired.single_instance ? MF_CHECKED : MF_UNCHECKED));
-        MessageBoxW(s.hwnd, L"Single-instance preference saved. Close all chaos.zip windows and restart to apply it.",
+        const bool enabled = s.settings.toggle_single_instance();
+        CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+        MessageBoxW(s.window.hwnd, L"Single-instance preference saved. Close all chaos.zip windows and restart to apply it.",
                     L"Single instance", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -102,7 +99,7 @@ void command(State& s, int id) {
         return;
     }
     if (id == ActivateEntry) {
-        open_folder(s, ListView_GetNextItem(s.list, -1, LVNI_FOCUSED));
+        open_folder(s, ListView_GetNextItem(s.window.list, -1, LVNI_FOCUSED));
         return;
     }
     if (id == Appearance) {
@@ -123,12 +120,12 @@ void command(State& s, int id) {
         auto question = std::format(
             L"Replace {} with the contents of {}?\nSave the file in the external application before continuing.",
             copy.entryPath, copy.disk.wstring());
-        if (MessageBoxW(s.hwnd, question.c_str(), L"Write back external file",
+        if (MessageBoxW(s.window.hwnd, question.c_str(), L"Write back external file",
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
         start(s, L"Updating archive", [&s, copy = std::move(copy)] {
             check_revision(copy.archive, copy.archiveRevision);
-            auto password = operation_password(s.hwnd);
+            auto password = operation_password(s.window.hwnd);
             const std::array replacements{Replacement{copy.index, copy.disk}};
             chaoszip::edit(copy.archive, {}, s.task.progress(),
                            EditOptions{.format = copy.format, .replacements = replacements, .password = password});
@@ -154,12 +151,12 @@ void command(State& s, int id) {
         auto source = s.workspace.active().current;
         auto format = s.workspace.active().currentFormat;
         start(s, L"Refreshing archive", [&s, source, format] {
-            load_pending(s, source, ReadOptions{.password = prompt_for(s.hwnd), .format = format}, ViewPolicy::retain);
+            load_pending(s, source, ReadOptions{.password = prompt_for(s.window.hwnd), .format = format}, ViewPolicy::retain);
         });
         return;
     }
     if (id == SelectAll && !s.workspace.active().current.empty()) {
-        ListView_SetItemState(s.list, -1, LVIS_SELECTED, LVIS_SELECTED);
+        ListView_SetItemState(s.window.list, -1, LVIS_SELECTED, LVIS_SELECTED);
         return;
     }
     if (id == EnterFolder && !s.workspace.active().current.empty()) {
@@ -171,11 +168,11 @@ void command(State& s, int id) {
     if (id == Rename && !s.workspace.active().current.empty()) {
         auto rows = selected_rows(s);
         if (rows.size() != 1) {
-            MessageBoxW(s.hwnd, L"Select one file or folder to rename.", L"chaos.zip", MB_ICONINFORMATION);
+            MessageBoxW(s.window.hwnd, L"Select one file or folder to rename.", L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         auto leaf = fs::path(rows.front().path).filename().wstring();
-        auto name = ask_name(s.hwnd, L"Rename", leaf);
+        auto name = ask_name(s.window.hwnd, L"Rename", leaf);
         if (!name || *name == leaf)
             return;
         auto row = std::move(rows.front());
@@ -185,7 +182,7 @@ void command(State& s, int id) {
         start(s, L"Updating archive", [&s, source, stamp, format, row = std::move(row), name = std::move(*name)] {
             check_revision(source, stamp);
             auto renames = rename_entries(s.workspace.active().entries, row, name);
-            auto password = operation_password(s.hwnd);
+            auto password = operation_password(s.window.hwnd);
             chaoszip::edit(source, {}, s.task.progress(),
                            EditOptions{.format = format, .rename = renames, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
@@ -193,7 +190,7 @@ void command(State& s, int id) {
         return;
     }
     if (id == NewFolder && !s.workspace.active().current.empty()) {
-        auto name = ask_name(s.hwnd, L"New folder", L"New folder");
+        auto name = ask_name(s.window.hwnd, L"New folder", L"New folder");
         if (!name)
             return;
         auto path = (fs::path(s.workspace.active().directory) / safe_relative(*name)).wstring();
@@ -203,7 +200,7 @@ void command(State& s, int id) {
         start(s, L"Updating archive", [&s, source, stamp, format, path = std::move(path)] {
             check_revision(source, stamp);
             const std::array folders{path};
-            auto password = operation_password(s.hwnd);
+            auto password = operation_password(s.window.hwnd);
             chaoszip::edit(source, {}, s.task.progress(),
                            EditOptions{.format = format, .folders = folders, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
@@ -230,7 +227,7 @@ void command(State& s, int id) {
         }
         memcpy(ptr, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
         GlobalUnlock(data);
-        if (!OpenClipboard(s.hwnd)) {
+        if (!OpenClipboard(s.window.hwnd)) {
             GlobalFree(data);
             throw std::runtime_error("Cannot open clipboard");
         }
@@ -247,7 +244,7 @@ void command(State& s, int id) {
         auto rows = selected_rows(s);
         auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}",
                                 s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
-                                display::size_detail(s.workspace.active().currentRevision.size, s.config.size_units),
+                                display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
                                 s.workspace.active().entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
@@ -255,15 +252,15 @@ void command(State& s, int id) {
             if (row.index) {
                 const auto& entry = s.workspace.active().entries[*row.index];
                 text += std::format(
-                    L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.config.size_units),
-                    display::size_detail(entry.packed, s.config.size_units), entry.encrypted ? L"Yes" : L"No");
+                    L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.settings.values().size_units),
+                    display::size_detail(entry.packed, s.settings.values().size_units), entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
             } else
                 text += L"\nFolder (implicit)";
         } else if (!rows.empty())
             text += std::format(L"\n\nSelected rows: {}", rows.size());
-        MessageBoxW(s.hwnd, text.c_str(), L"Properties", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(s.window.hwnd, text.c_str(), L"Properties", MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (id == PreviousPage && s.workspace.active().pageStart >= pageSize) {
@@ -284,16 +281,16 @@ void command(State& s, int id) {
         return;
     }
     if (id == Open) {
-        if (auto chosen = choose_archive(s.hwnd))
+        if (auto chosen = choose_archive(s.window.hwnd))
             open_archive(s, std::move(chosen->path), std::move(chosen->format));
     }
     if (id == Create || (id == Add && !s.workspace.active().current.empty())) {
         int choice =
-            MessageBoxW(s.hwnd, L"Select folders? Choose No to select files.",
+            MessageBoxW(s.window.hwnd, L"Select folders? Choose No to select files.",
                         id == Create ? L"Create archive" : L"Add to archive", MB_YESNOCANCEL | MB_ICONQUESTION);
         if (choice == IDCANCEL)
             return;
-        auto files = select_files(s.hwnd, true, choice == IDYES);
+        auto files = select_files(s.window.hwnd, true, choice == IDYES);
         if (files.empty())
             return;
         if (id == Create)
@@ -305,12 +302,12 @@ void command(State& s, int id) {
     if (id == Remove && !s.workspace.active().current.empty()) {
         auto indices = selection(s);
         if (indices.empty()) {
-            MessageBoxW(s.hwnd, L"Select entries to remove.", L"chaos.zip", MB_ICONINFORMATION);
+            MessageBoxW(s.window.hwnd, L"Select entries to remove.", L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         auto question =
             std::format(L"Remove {} selected archive entries, including selected folders' contents?", indices.size());
-        if (MessageBoxW(s.hwnd, question.c_str(), L"Remove from archive", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) !=
+        if (MessageBoxW(s.window.hwnd, question.c_str(), L"Remove from archive", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) !=
             IDYES)
             return;
         auto source = s.workspace.active().current;
@@ -318,7 +315,7 @@ void command(State& s, int id) {
         auto format = s.workspace.active().currentFormat;
         start(s, L"Updating archive", [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
             check_revision(source, stamp);
-            auto password = operation_password(s.hwnd);
+            auto password = operation_password(s.window.hwnd);
             chaoszip::edit(source, {}, s.task.progress(),
                            EditOptions{.remove = indices, .format = format, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format}, ViewPolicy::retain);
@@ -327,18 +324,18 @@ void command(State& s, int id) {
     if ((id == Extract || id == ExtractSelected || id == ExtractAll) && !s.workspace.active().current.empty()) {
         auto indices = id == ExtractAll ? std::vector<uint32_t>{} : selection(s);
         if (id == ExtractSelected && indices.empty()) {
-            MessageBoxW(s.hwnd, L"Select entries to extract.", L"chaos.zip", MB_ICONINFORMATION);
+            MessageBoxW(s.window.hwnd, L"Select entries to extract.", L"chaos.zip", MB_ICONINFORMATION);
             return;
         }
         if (id == Extract && !indices.empty()) {
-            int scope = MessageBoxW(s.hwnd, L"Extract selected entries? Choose No to extract the entire archive.",
+            int scope = MessageBoxW(s.window.hwnd, L"Extract selected entries? Choose No to extract the entire archive.",
                                     L"Extract archive", MB_YESNOCANCEL | MB_ICONQUESTION);
             if (scope == IDCANCEL)
                 return;
             if (scope == IDNO)
                 indices.clear();
         }
-        auto dirs = select_files(s.hwnd, false, true);
+        auto dirs = select_files(s.window.hwnd, false, true);
         if (dirs.empty())
             return;
         auto source = s.workspace.active().current;
@@ -349,7 +346,7 @@ void command(State& s, int id) {
             {201, L"Replace existing files"}, {202, L"Skip existing files"}, {203, L"Rename extracted files"}};
         TASKDIALOGCONFIG config{};
         config.cbSize = sizeof(config);
-        config.hwndParent = s.hwnd;
+        config.hwndParent = s.window.hwnd;
         config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
         config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
         config.pszWindowTitle = L"chaos.zip";
@@ -365,7 +362,7 @@ void command(State& s, int id) {
               [&s, source, stamp, dest, conflict, indices = std::move(indices), format = std::move(format)] {
                   check_revision(source, stamp);
                   chaoszip::extract(source, dest, s.task.progress(), conflict,
-                                    ReadOptions{.password = prompt_for(s.hwnd), .indices = indices, .format = format});
+                                    ReadOptions{.password = prompt_for(s.window.hwnd), .indices = indices, .format = format});
               });
     }
     if (id == Test && !s.workspace.active().current.empty()) {
@@ -374,7 +371,7 @@ void command(State& s, int id) {
         auto format = s.workspace.active().currentFormat;
         start(s, L"Testing integrity", [&s, path, stamp, format = std::move(format)] {
             check_revision(path, stamp);
-            chaoszip::test(path, s.task.progress(), ReadOptions{.password = prompt_for(s.hwnd), .format = format});
+            chaoszip::test(path, s.task.progress(), ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
         });
     }
 }
@@ -432,21 +429,21 @@ void context_menu(State& s, LPARAM lp) {
     POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     if (pt.x == -1 && pt.y == -1) {
         RECT item{};
-        int focused = ListView_GetNextItem(s.list, -1, LVNI_FOCUSED);
-        if (focused >= 0 && ListView_GetItemRect(s.list, focused, &item, LVIR_BOUNDS)) {
+        int focused = ListView_GetNextItem(s.window.list, -1, LVNI_FOCUSED);
+        if (focused >= 0 && ListView_GetItemRect(s.window.list, focused, &item, LVIR_BOUNDS)) {
             pt = {item.left, item.bottom};
-            ClientToScreen(s.list, &pt);
+            ClientToScreen(s.window.list, &pt);
         } else
             GetCursorPos(&pt);
     } else {
         POINT client = pt;
-        ScreenToClient(s.list, &client);
+        ScreenToClient(s.window.list, &client);
         LVHITTESTINFO hit{};
         hit.pt = client;
-        int item = ListView_HitTest(s.list, &hit);
-        if (item >= 0 && !(ListView_GetItemState(s.list, item, LVIS_SELECTED) & LVIS_SELECTED)) {
-            ListView_SetItemState(s.list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-            ListView_SetItemState(s.list, item, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        int item = ListView_HitTest(s.window.list, &hit);
+        if (item >= 0 && !(ListView_GetItemState(s.window.list, item, LVIS_SELECTED) & LVIS_SELECTED)) {
+            ListView_SetItemState(s.window.list, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+            ListView_SetItemState(s.window.list, item, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         }
     }
     auto rows = selected_rows(s);
@@ -471,9 +468,9 @@ void context_menu(State& s, LPARAM lp) {
     add(CopyPaths, L"Copy archive paths", !rows.empty());
     add(Properties, L"Properties");
     add(Refresh, L"Refresh");
-    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, s.hwnd, nullptr);
+    auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, s.window.hwnd, nullptr);
     DestroyMenu(menu);
     if (id)
-        SendMessageW(s.hwnd, WM_COMMAND, id, 0);
+        SendMessageW(s.window.hwnd, WM_COMMAND, id, 0);
 }
 }

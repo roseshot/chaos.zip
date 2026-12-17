@@ -28,3 +28,17 @@ GUI capture is split into PowerShell orchestration, capture helpers, smoke
 tests and a native C# interop source; C# is used only in CI, never in the app.
 No installed runtime, new service, registry configuration, compatibility layer,
 or new release/merge gate is introduced by the reorganization.
+
+The window's child handles and attached menu are borrowed via WindowControls;
+control creation validates handles before presenting the workspace. RenderResources
+owns Direct2D/DirectWrite objects and RAII GDI fonts, and invalidates device targets
+on DPI changes. FileIcons owns only its extension cache, not the shared system
+image list. Window messages delegate control construction and owner drawing.
+config::Session owns the in-memory settings
+snapshot and portable path, with const reads and explicit mutations. Field saves
+merge under the existing interprocess lock; toggling single-instance preference
+reads and writes under one lock. The active IPC mode still changes on restart.
+
+The text-render module takes RenderResources and appearance preferences, not the
+full UI State. Font discovery, fallback and text layout are independent of the
+workspace, configuration storage and job controller.

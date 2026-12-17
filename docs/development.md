@@ -76,3 +76,8 @@ load view policy, joined worker lifetime with exception_ptr and atomic completio
 separate pending results and transfer samples, and regression tests for selection,
 cleanup, cancellation and restart. Queue GUI mouse down/up before awaiting results
 so native ListView tracking cannot block the smoke-test sender.
+
+UI composition batch: separate window handles, render resources, Shell icon cache,
+and portable configuration session; split control creation and owner drawing out
+of the message handler. GDI fonts use RAII, configuration writes have explicit
+field mutations, and single-instance toggling is serialized across processes.

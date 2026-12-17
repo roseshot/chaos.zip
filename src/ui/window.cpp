@@ -12,7 +12,7 @@
 #include <utility>
 namespace chaoszip::ui {
 void drain_requests(State& s) {
-    if (s.busy || s.closing || !IsWindowEnabled(s.hwnd) || s.openRequests.empty())
+    if (s.busy || s.closing || !IsWindowEnabled(s.window.hwnd) || s.openRequests.empty())
         return;
     auto request = std::move(s.openRequests.front());
     s.openRequests.pop_front();
@@ -58,7 +58,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* s = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
         s = static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
-        s->hwnd = hwnd;
+        s->window.hwnd = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
     }
     if (!s)
@@ -99,85 +99,20 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             s->task.progress().cancel = true;
         return 0;
     }
-    case WM_CREATE: {
-        s->dpi = GetDpiForWindow(hwnd);
-        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, s->factory.GetAddressOf());
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                            reinterpret_cast<IUnknown**>(s->write.GetAddressOf()));
-        constexpr std::array names{L"Open", L"Create", L"Add", L"Remove", L"Extract", L"Test", L"Cancel"};
-        for (int i = 0; i < std::ssize(names); ++i) {
-            s->buttons[i] =
-                CreateWindowW(L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
-                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open + i)), nullptr, nullptr);
-        }
-        s->tabBar =
-            CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE | TCS_OWNERDRAWFIXED,
-                          0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
-        if (!s->tabBar)
+    case WM_CREATE:
+        try {
+            create_controls(*s);
+            return 0;
+        } catch (const std::exception& e) {
+            MessageBoxW(hwnd, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
             return -1;
-        s->up = CreateWindowW(L"BUTTON", L"Up", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
-                              reinterpret_cast<HMENU>(Up), nullptr, nullptr);
-        s->address =
-            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"\\", WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL, 0,
-                            0, 0, 0, hwnd, reinterpret_cast<HMENU>(Address), nullptr, nullptr);
-        s->search = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Search), nullptr, nullptr);
-        SendMessageW(s->search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search this folder"));
-        s->list = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS |
-                                      LVS_SHAREIMAGELISTS,
-                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Entries), nullptr, nullptr);
-        ListView_SetExtendedListViewStyle(s->list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-        constexpr std::array cols{L"Name", L"Size", L"Type", L"Packed", L"Encrypted"};
-        for (int i = 0; i < std::ssize(cols); ++i) {
-            LVCOLUMNW c{};
-            c.mask = LVCF_TEXT | LVCF_WIDTH;
-            c.pszText = const_cast<wchar_t*>(cols[i]);
-            c.cx = 100;
-            ListView_InsertColumn(s->list, i, &c);
         }
-        refresh_file_images(*s);
-        update_size_headers(*s);
-        s->status = CreateWindowW(L"STATIC", s->message.c_str(), WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0, hwnd,
-                                  reinterpret_cast<HMENU>(Status), nullptr, nullptr);
-        s->meter = CreateWindowW(PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, hwnd, nullptr,
-                                 nullptr, nullptr);
-        SendMessageW(s->meter, PBM_SETRANGE32, 0, 1000);
-        s->metrics = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 0, 0, hwnd, nullptr,
-                                   nullptr, nullptr);
-        SendMessageW(s->metrics, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        s->previous = CreateWindowW(L"BUTTON", L"Previous", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, hwnd,
-                                    reinterpret_cast<HMENU>(PreviousPage), nullptr, nullptr);
-        s->next = CreateWindowW(L"BUTTON", L"Next", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, hwnd,
-                                reinterpret_cast<HMENU>(NextPage), nullptr, nullptr);
-        EnableWindow(s->previous, FALSE);
-        EnableWindow(s->next, FALSE);
-        for (auto c : s->buttons)
-            SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        for (auto c : {s->up, s->address, s->search, s->previous, s->next})
-            SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        SendMessageW(s->list, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        SendMessageW(s->status, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        s->menu = make_menu();
-        if (!s->singleInstance)
-            ModifyMenuW(GetSubMenu(s->menu, 0), NewTab, MF_BYCOMMAND | MF_STRING, NewTab, L"New window");
-        CheckMenuItem(s->menu, SingleInstance, MF_BYCOMMAND | (s->config.single_instance ? MF_CHECKED : MF_UNCHECKED));
-        update_shortcut_labels(*s, s->menu);
-        SetMenu(hwnd, s->menu);
-        DragAcceptFiles(hwnd, TRUE);
-        update_fonts(*s);
-        theme(*s);
-        sync_tabs(*s);
-        controls(*s);
-        layout(*s);
-        return 0;
-    }
     case WM_SIZE:
-        layout(*s);
+        if (s->window.complete())
+            layout(*s);
         return 0;
     case WM_DPICHANGED: {
-        s->dpi = HIWORD(wp);
-        s->target.Reset();
+        s->render.change_dpi(HIWORD(wp));
         update_fonts(*s);
         auto* r = reinterpret_cast<RECT*>(lp);
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
@@ -189,8 +124,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto* m = reinterpret_cast<MINMAXINFO*>(lp);
         RECT work{};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        m->ptMinTrackSize = {std::min<LONG>(s->px(620), std::max<LONG>(320, work.right - work.left)),
-                             std::min<LONG>(s->px(420), std::max<LONG>(240, work.bottom - work.top))};
+        m->ptMinTrackSize = {std::min<LONG>(s->render.px(620), std::max<LONG>(320, work.right - work.left)),
+                             std::min<LONG>(s->render.px(420), std::max<LONG>(240, work.bottom - work.top))};
         return 0;
     }
     case WM_PAINT:
@@ -202,7 +137,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
     case WM_FONTCHANGE:
-        if (s->list) {
+        if (s->window.complete()) {
             update_fonts(*s);
             theme(*s);
             layout(*s);
@@ -210,89 +145,18 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CTLCOLORSTATIC: {
         auto dc = reinterpret_cast<HDC>(wp);
-        SetTextColor(dc, s->fg());
+        SetTextColor(dc, s->render.fg());
         SetBkMode(dc, TRANSPARENT);
         return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
     }
-    case WM_DRAWITEM: {
-        auto* d = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
-        if (d->CtlType == ODT_TAB && d->hwndItem == s->tabBar && d->itemID < s->workspace.count()) {
-            const bool selected = d->itemID == s->workspace.active_index();
-            auto fill = selected ? (s->highContrast ? GetSysColor(COLOR_HIGHLIGHT)
-                                    : s->dark       ? RGB(53, 71, 95)
-                                                    : RGB(219, 233, 251))
-                                 : s->panel();
-            auto fg = selected && s->highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s->fg();
-            const auto text = tab_title(s->workspace.view(d->itemID));
-            auto brush = CreateSolidBrush(fill);
-            FillRect(d->hDC, &d->rcItem, brush);
-            DeleteObject(brush);
-            auto previous = SelectObject(d->hDC, s->uiFont ? reinterpret_cast<HGDIOBJ>(s->uiFont)
-                                                           : GetStockObject(DEFAULT_GUI_FONT));
-            SetBkMode(d->hDC, TRANSPARENT);
-            SetTextColor(d->hDC, fg);
-            RECT rect = d->rcItem;
-            InflateRect(&rect, -s->px(6), -2);
-            DrawTextW(d->hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-            SelectObject(d->hDC, previous);
-            if (d->itemState & ODS_FOCUS)
-                DrawFocusRect(d->hDC, &rect);
+    case WM_DRAWITEM:
+        if (lp && draw_control(*s, *reinterpret_cast<const DRAWITEMSTRUCT*>(lp)))
             return TRUE;
-        }
-        if (d->CtlType == ODT_STATIC && (d->hwndItem == s->status || d->hwndItem == s->metrics)) {
-            auto length = GetWindowTextLengthW(d->hwndItem);
-            std::wstring text(length + 1, L'\0');
-            GetWindowTextW(d->hwndItem, text.data(), length + 1);
-            text.resize(length);
-            if (!draw_cell(*s, d->hDC, d->rcItem, text, s->metricText.Get(), s->fg(), s->bg())) {
-                auto brush = CreateSolidBrush(s->bg());
-                FillRect(d->hDC, &d->rcItem, brush);
-                DeleteObject(brush);
-                SetTextColor(d->hDC, s->fg());
-                SetBkMode(d->hDC, TRANSPARENT);
-                auto rect = d->rcItem;
-                DrawTextW(d->hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-            }
-            return TRUE;
-        }
-        if (d->CtlType != ODT_BUTTON)
-            break;
-        auto r = d->rcItem;
-        bool disabled = (d->itemState & ODS_DISABLED) != 0;
-        COLORREF fill = s->highContrast ? GetSysColor(COLOR_BTNFACE)
-                        : disabled
-                            ? s->panel()
-                            : (d->CtlID == Extract ? (s->dark ? RGB(153, 197, 255) : RGB(0, 95, 184))
-                                                   : (d->itemState & ODS_SELECTED ? RGB(125, 125, 125) : s->panel()));
-        HBRUSH b = CreateSolidBrush(fill);
-        HPEN p = CreatePen(PS_SOLID, 1, s->dark ? RGB(85, 85, 85) : RGB(205, 205, 205));
-        auto oldb = SelectObject(d->hDC, b), oldp = SelectObject(d->hDC, p);
-        RoundRect(d->hDC, r.left, r.top, r.right, r.bottom, s->px(8), s->px(8));
-        SelectObject(d->hDC, oldb);
-        SelectObject(d->hDC, oldp);
-        DeleteObject(b);
-        DeleteObject(p);
-        SetBkMode(d->hDC, TRANSPARENT);
-        SetTextColor(d->hDC, s->highContrast ? GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT)
-                             : disabled
-                                 ? RGB(125, 125, 125)
-                                 : (d->CtlID == Extract ? (s->dark ? RGB(20, 44, 71) : RGB(255, 255, 255)) : s->fg()));
-        wchar_t text[64]{};
-        GetWindowTextW(d->hwndItem, text, 64);
-        auto oldFont =
-            SelectObject(d->hDC, s->uiFont ? reinterpret_cast<HGDIOBJ>(s->uiFont) : GetStockObject(DEFAULT_GUI_FONT));
-        DrawTextW(d->hDC, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        SelectObject(d->hDC, oldFont);
-        if (d->itemState & ODS_FOCUS) {
-            InflateRect(&r, -3, -3);
-            DrawFocusRect(d->hDC, &r);
-        }
-        return TRUE;
-    }
+        break;
     case WM_COMMAND:
         try {
             if (LOWORD(wp) == Search) {
-                if (HIWORD(wp) == EN_CHANGE && !s->resetting && !s->busy && s->search) {
+                if (HIWORD(wp) == EN_CHANGE && !s->resetting && !s->busy && s->window.search) {
                     SetTimer(hwnd, 2, 250, nullptr);
                 }
                 return 0;
@@ -303,7 +167,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CONTEXTMENU:
-        if (reinterpret_cast<HWND>(wp) == s->list) {
+        if (reinterpret_cast<HWND>(wp) == s->window.list) {
             try {
                 context_menu(*s, lp);
             } catch (const std::exception& e) {
@@ -345,7 +209,7 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return s->busy ? TRUE : FALSE;
             if (h->code == TCN_SELCHANGE) {
                 try {
-                    auto index = TabCtrl_GetCurSel(s->tabBar);
+                    auto index = TabCtrl_GetCurSel(s->window.tabBar);
                     if (index >= 0)
                         switch_tab(*s, static_cast<size_t>(index));
                 } catch (const std::exception& e) {
@@ -444,6 +308,9 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         DestroyWindow(hwnd);
         return 0;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_DESTROY:
         s->task.cancel();
         if (s->coordinator)

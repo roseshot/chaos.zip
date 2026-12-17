@@ -40,19 +40,18 @@ int run(HINSTANCE instance, int show) {
         if (length && length < path.size()) {
             path.resize(length);
             s.executable = fs::path(path);
-            s.configPath = s.executable.parent_path() / cfg::filename;
-            s.config = cfg::load(s.configPath);
-        } else
-            s.configLoadFailed = true;
-    } catch (...) {
-        s.configLoadFailed = true;
+            s.settings.open(s.executable.parent_path() / cfg::filename);
+        }
+    } catch (const std::exception& e) {
+        MessageBoxW(nullptr, wide(e.what()).c_str(), L"chaos.zip", MB_ICONERROR);
+        return 1;
     }
     inst::Request request;
     try {
         if (s.executable.empty())
             throw std::runtime_error("Cannot locate executable");
         request = startup_request();
-        s.singleInstance = s.config.single_instance;
+        s.singleInstance = s.settings.values().single_instance;
         if (s.singleInstance) {
             s.coordinator = std::make_unique<inst::Coordinator>(inst::scope(s.executable));
             if (!s.coordinator->acquire_or_forward(request, s.executable))
@@ -99,7 +98,7 @@ int run(HINSTANCE instance, int show) {
     }
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
-    if (s.configLoadFailed)
+    if (s.settings.load_failed())
         MessageBoxW(hwnd, L"Could not load chaoszip.ini. Default settings are active for this session.",
                     L"chaos.zip configuration", MB_ICONWARNING);
     if (!request.paths.empty()) {
