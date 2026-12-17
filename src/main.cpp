@@ -580,9 +580,8 @@ void toggle_size_units(State& s) {
 // or extracted files. The system owns the shared image list.
 int shell_image(State& s, const wchar_t* name, DWORD attributes) {
     SHFILEINFOW info{};
-    auto images = reinterpret_cast<HIMAGELIST>(
-        SHGetFileInfoW(name, attributes, &info, sizeof(info),
-                       SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
+    auto images = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(
+        name, attributes, &info, sizeof(info), SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
     if (!images)
         return -1;
     if (!s.shellImages) {
@@ -612,8 +611,7 @@ int row_image(State& s, size_t index) {
     auto extension = name.substr(dot);
     // SHGetFileInfo's path argument is MAX_PATH-limited. Reject characters
     // that could turn the synthetic name into a path or alternate stream.
-    if (extension.size() >= MAX_PATH - 5 ||
-        extension.find_first_of(L"\\/:*?\"<>|") != extension.npos ||
+    if (extension.size() >= MAX_PATH - 5 || extension.find_first_of(L"\\/:*?\"<>|") != extension.npos ||
         std::ranges::any_of(extension, [](wchar_t c) { return c < 32; }))
         return s.genericImage;
     std::wstring key(extension);
@@ -635,15 +633,15 @@ void draw_file_image(State& s, HDC dc, RECT rect, int image, COLORREF background
     }
     if (!s.shellImages || image < 0)
         return;
-    int size = std::min({s.px(18), static_cast<int>(rect.bottom - rect.top) - 2,
-                         static_cast<int>(rect.right - rect.left) - 2});
+    int size = std::min(
+        {s.px(18), static_cast<int>(rect.bottom - rect.top) - 2, static_cast<int>(rect.right - rect.left) - 2});
     if (size <= 0)
         return;
     auto icon = ImageList_GetIcon(s.shellImages, image, ILD_TRANSPARENT);
     if (!icon)
         return;
-    DrawIconEx(dc, rect.left + (rect.right - rect.left - size) / 2,
-               rect.top + (rect.bottom - rect.top - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+    DrawIconEx(dc, rect.left + (rect.right - rect.left - size) / 2, rect.top + (rect.bottom - rect.top - size) / 2,
+               icon, size, size, 0, nullptr, DI_NORMAL);
     DestroyIcon(icon);
 }
 LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
@@ -2567,7 +2565,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Search), nullptr, nullptr);
         SendMessageW(s->search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search this folder"));
         s->list = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS,
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS |
+                                      LVS_SHAREIMAGELISTS,
                                   0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(Entries), nullptr, nullptr);
         ListView_SetExtendedListViewStyle(s->list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
         constexpr std::array cols{L"Name", L"Size", L"Type", L"Packed", L"Encrypted"};
@@ -3027,8 +3026,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP));
     if (!wc.hIcon)
         wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wc.hIconSm = reinterpret_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP), IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+    wc.hIconSm =
+        reinterpret_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_CHAOSZIP), IMAGE_ICON,
+                                           GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     if (!RegisterClassExW(&wc))
         return 1;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"chaos.zip", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
