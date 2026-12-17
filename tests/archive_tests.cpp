@@ -1,11 +1,17 @@
 #include "archive.hpp"
 #include <Windows.h>
 #include <fstream>
-#include <iostream>
+#include <print>
+#include <cstdio>
+#include <array>
+#include <format>
+#include <source_location>
 #include <stdexcept>
 #include <string_view>
 using namespace chaos;
-void require(bool b){if(!b)throw std::runtime_error("Test assertion failed");}
+void require(bool b,std::source_location where=std::source_location::current()){
+    if(!b)throw std::runtime_error(std::format("Test assertion failed at {}:{}",where.file_name(),where.line()));
+}
 int main(int argc,char** argv){
     try{
         require(safe_relative(L"folder/a.txt")==fs::path(L"folder\\a.txt"));
@@ -18,7 +24,7 @@ int main(int argc,char** argv){
             struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
             auto input=root/L"hello.txt",arc=root/L"sample.7z",out=root/L"output";
             {std::ofstream f(input,std::ios::binary);f<<"hello chaos";}
-            Progress p;create(arc,{input},p);
+            Progress p;create(arc,std::array{input},p);
             auto entries=list(arc,p);require(entries.size()==1 && entries[0].path==L"hello.txt" && entries[0].size==11);
             test(arc,p);extract(arc,out,p);std::ifstream f(out/L"hello.txt",std::ios::binary);
             std::string result((std::istreambuf_iterator<char>(f)),{});require(result=="hello chaos");
@@ -33,12 +39,12 @@ int main(int argc,char** argv){
             {std::ifstream replaced(out/L"hello.txt",std::ios::binary);std::string content((std::istreambuf_iterator<char>(replaced)),{});require(content=="hello chaos");}
             auto folder=root/L"folder";fs::create_directories(folder/L"empty");
             {std::ofstream child(folder/L"child.txt");child<<"child";}
-            create(arc,{folder},p,Conflict::replace);
+            create(arc,std::array{folder},p,Conflict::replace);
             auto tree=list(arc,p);require(tree.size()==3);
             auto treeOut=root/L"tree";
             extract(arc,treeOut,p);
             require(fs::is_directory(treeOut/L"folder"/L"empty") && fs::exists(treeOut/L"folder"/L"child.txt"));
         }
         return 0;
-    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }catch(const std::exception& e){std::println(stderr,"{}",e.what());return 1;}
 }

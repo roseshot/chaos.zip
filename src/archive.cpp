@@ -13,32 +13,40 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <format>
+#include <concepts>
+#include <source_location>
+#include <bit>
+#include <array>
+#include <string_view>
 
 namespace chaos {
 using Microsoft::WRL::ComPtr;
 namespace {
-void check(HRESULT hr, const char* operation) {
-    if (hr != S_OK) throw std::runtime_error(std::string(operation)+" (HRESULT "+std::to_string(static_cast<unsigned long>(hr))+")");
+void check(HRESULT hr, std::string_view operation,
+           std::source_location where = std::source_location::current()) {
+    if (hr != S_OK) throw std::runtime_error(std::format("{} (HRESULT 0x{:08X}, line {})",
+        operation, static_cast<uint32_t>(hr), where.line()));
 }
 HRESULT last_error() noexcept { return HRESULT_FROM_WIN32(GetLastError()); }
 struct Variant {
     PROPVARIANT v{};
     ~Variant(){ PropVariantClear(&v); }
 };
-template<class D, class I, const GUID* Id> class Ref : public I {
+template<class D, std::derived_from<IUnknown> I, const GUID* Id> class Ref : public I {
     std::atomic<ULONG> refs_{1};
 public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) noexcept override {
         if (!out) return E_POINTER;
         *out=nullptr;
         if (id==IID_IUnknown || id==*Id) *out=static_cast<I*>(this);
-        else if constexpr (std::is_base_of_v<IProgress,I>) {
+        else if constexpr (std::derived_from<I,IProgress>) {
             if(id==IID_IProgress) *out=static_cast<IProgress*>(this);
         }
-        if constexpr (std::is_base_of_v<ISequentialInStream,I>) {
+        if constexpr (std::derived_from<I,ISequentialInStream>) {
             if(id==IID_ISequentialInStream) *out=static_cast<ISequentialInStream*>(this);
         }
-        if constexpr (std::is_base_of_v<ISequentialOutStream,I>) {
+        if constexpr (std::derived_from<I,ISequentialOutStream>) {
             if(id==IID_ISequentialOutStream) *out=static_cast<ISequentialOutStream*>(this);
         }
         if(!*out) return E_NOINTERFACE;
@@ -87,7 +95,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Seek(Int64 offset,UInt32 origin,UInt64* pos) noexcept override {return seek(file_.h,offset,origin,pos);}
     HRESULT STDMETHODCALLTYPE SetSize(UInt64 size) noexcept override {
-        if(size>static_cast<UInt64>(INT64_MAX))return E_INVALIDARG;
+        if(!std::in_range<Int64>(size))return E_INVALIDARG;
         UInt64 old{}; auto hr=seek(file_.h,0,FILE_CURRENT,&old); if(FAILED(hr))return hr;
         hr=seek(file_.h,static_cast<Int64>(size),FILE_BEGIN,nullptr); if(FAILED(hr))return hr;
         if(!SetEndOfFile(file_.h))return last_error();
@@ -158,7 +166,9 @@ struct Session {
             Variant id;
             if(lib.property(i,NArchive::NHandlerPropID::kClassID,&id.v)!=S_OK ||
                id.v.vt!=VT_BSTR || !id.v.bstrVal || SysStringByteLen(id.v.bstrVal)!=sizeof(GUID))continue;
-            GUID cls{};std::memcpy(&cls,id.v.bstrVal,sizeof cls);
+            std::array<std::byte,sizeof(GUID)> bytes{};
+            std::memcpy(bytes.data(),id.v.bstrVal,bytes.size());
+            const auto cls=std::bit_cast<GUID>(bytes);
             ComPtr<IInArchive> candidate;
             if(lib.create(&cls,&IID_IInArchive,reinterpret_cast<void**>(candidate.GetAddressOf()))!=S_OK || !candidate)continue;
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
@@ -198,7 +208,7 @@ DWORD attributes(const fs::path& p){
 fs::path temporary_sibling(const fs::path& path){
     GUID id{};check(CoCreateGuid(&id),"Create temporary name");
     wchar_t name[40]{};if(!StringFromGUID2(id,name,40))throw std::runtime_error("Cannot name temporary file");
-    return path.parent_path()/(std::wstring(L".chaos-")+name+L".tmp");
+    return path.parent_path()/(std::format(L".chaos-{}.tmp",name));
 }
 struct StagedFile {
     fs::path temporary;
@@ -220,7 +230,7 @@ struct StagedFile {
             auto original=destination;
             uint64_t suffix=1;
             for(;;){
-                destination=original.parent_path()/(original.stem().wstring()+L" ("+std::to_wstring(suffix++)+L")"+original.extension().wstring());
+                destination=original.parent_path()/(std::format(L"{} ({}){}",original.stem().wstring(),suffix++,original.extension().wstring()));
                 if(MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){
                     temporary.clear();return;
                 }
@@ -279,9 +289,19 @@ public:
 };
 struct Input {fs::path disk;std::wstring name;uint64_t size;bool directory;};
 class Update final:public Ref<Update,IArchiveUpdateCallback,&IID_IArchiveUpdateCallback>{
-    const std::vector<Input>& files_;Progress& p_;
+    std::span<const Input> files_;Progress& p_;
 public:
-    Update(const std::vector<Input>& f,Progress& p):files_(f),p_(p){}
+    Update(std::span<const Input> f,Progress& p):files_(f),p_(p){}
+private:
+    // The ABI-facing methods check the index before calling this accessor.
+    [[nodiscard]] const Input& item(UInt32 i) const noexcept {
+#if defined(__cpp_lib_span) && __cpp_lib_span >= 202311L
+        return files_.at(i); // C++26 checked access when available.
+#else
+        return files_[i];
+#endif
+    }
+public:
     HRESULT STDMETHODCALLTYPE SetTotal(UInt64 n) noexcept override{return progress_total(p_,n);}
     HRESULT STDMETHODCALLTYPE SetCompleted(const UInt64* n) noexcept override{return progress_done(p_,n);}
     HRESULT STDMETHODCALLTYPE GetUpdateItemInfo(UInt32 i,Int32* data,Int32* props,UInt32* old) noexcept override{
@@ -289,7 +309,7 @@ public:
         if(data)*data=1;if(props)*props=1;if(old)*old=static_cast<UInt32>(-1);return p_.cancel?E_ABORT:S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProperty(UInt32 i,PROPID id,PROPVARIANT* value) noexcept override{
-        if(i>=files_.size())return E_INVALIDARG;PropVariantInit(value);const auto& f=files_[i];
+        if(i>=files_.size())return E_INVALIDARG;PropVariantInit(value);const auto& f=item(i);
         switch(id){
         case kpidPath:value->vt=VT_BSTR;value->bstrVal=SysAllocStringLen(f.name.data(),static_cast<UINT>(f.name.size()));if(!value->bstrVal)return E_OUTOFMEMORY;break;
         case kpidIsDir:value->vt=VT_BOOL;value->boolVal=f.directory?VARIANT_TRUE:VARIANT_FALSE;break;
@@ -299,8 +319,8 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetStream(UInt32 i,ISequentialInStream** out) noexcept override{
         *out=nullptr;if(p_.cancel)return E_ABORT;if(i>=files_.size())return E_INVALIDARG;
-        if(files_[i].directory)return S_OK;
-        try{*out=new In(files_[i].disk);return S_OK;}catch(...){return E_FAIL;}
+        if(item(i).directory)return S_OK;
+        try{*out=new In(item(i).disk);return S_OK;}catch(...){return E_FAIL;}
     }
     HRESULT STDMETHODCALLTYPE SetOperationResult(Int32 result) noexcept override{return result==0?S_OK:E_FAIL;}
 };
@@ -321,7 +341,7 @@ std::vector<Entry> list(const fs::path& p,Progress& progress){
 }
 void extract(const fs::path& a,const fs::path& root,Progress& p,Conflict conflict){run_extract(a,root,p,false,conflict);}
 void test(const fs::path& a,Progress& p){run_extract(a,{},p,true,Conflict::fail);}
-void create(const fs::path& path,const std::vector<fs::path>& paths,Progress& progress,Conflict conflict){
+void create(const fs::path& path,std::span<const fs::path> paths,Progress& progress,Conflict conflict){
     if(paths.empty())throw std::runtime_error("Select files or folders");
     auto dest=fs::absolute(path).lexically_normal();
     auto destAttr=attributes(dest);
@@ -362,7 +382,7 @@ void create(const fs::path& path,const std::vector<fs::path>& paths,Progress& pr
             }
         }
     }
-    const GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
+    constexpr GUID cls={0x23170F69,0x40C1,0x278A,{0x10,0,0,1,0x10,0x07,0,0}};
     Library lib;ComPtr<IOutArchive> arc;
     check(lib.create(&cls,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create 7z writer");
     ComPtr<IArchiveUpdateCallback> cb;cb.Attach(new Update(files,progress));

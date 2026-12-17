@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <span>
 #include <vector>
 
 namespace chaos {
@@ -16,10 +17,10 @@ struct Progress {
     std::atomic<uint64_t> total{}, completed{};
     std::atomic<bool> cancel{};
 };
-std::vector<Entry> list(const fs::path&, Progress&);
+[[nodiscard]] std::vector<Entry> list(const fs::path&, Progress&);
 enum class Conflict { fail, skip, replace, rename };
 void extract(const fs::path& archive, const fs::path& directory, Progress&, Conflict = Conflict::fail);
 void test(const fs::path&, Progress&);
-void create(const fs::path& archive, const std::vector<fs::path>& files, Progress&, Conflict = Conflict::fail);
-fs::path safe_relative(std::wstring name);
+void create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail);
+[[nodiscard]] fs::path safe_relative(std::wstring name);
 }

@@ -75,5 +75,5 @@ jobs:
           foreach ($binary in @('build/Release/chaos.zip.exe', 'build/Release/7z.dll')) {
             $imports = & $dumpbin.FullName /dependents $binary | Out-String
             Write-Host $imports
-            if ($LASTEXITCODE -ne 0 -or $imports -match '(?i)(VCRUNTIME|MSVCP|MSVCR|VCCORLIB)\w*\.dll') { throw "Unexpected redistributable CRT import or dumpbin error: $binary" }
+            if ($LASTEXITCODE -ne 0 -or $imports -match '(?i)\b(?:vcruntime\d+\w*|msvcp\d+\w*|msvcr\d+\w*|vccorlib\d+\w*|concrt\d+\w*)\.dll\b') { throw "Unexpected redistributable CRT import or dumpbin error: $binary" }
           }

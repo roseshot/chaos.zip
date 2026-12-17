@@ -9,6 +9,9 @@ operations. No bit7z, Windows App SDK, .NET, WebView2, or installed VC++ runtime
 
 Target Windows 11 25H2 (build 26200) or newer, x64 or ARM64. Use Visual Studio
 with Desktop development with C++, a current Windows SDK, CMake 3.25+ and Git.
+C++26 is the required language mode (MSVC /std:c++latest); use current compiler
+and standard-library support, and prefer modern standard facilities where implemented.
+C++26 is still a draft; no claim of full compiler conformance is made.
 CI uses CMake 4.5.1, the current Windows runner toolchain and checkout v7.0.1.
 CI builds and tests locally on the runner; no Actions artifacts are uploaded or downloaded.
 The build fetches SHA-256-pinned official 7-Zip 26.06 source headers unless
@@ -32,6 +35,8 @@ search. The source and DLL must be from the same official release.
 - Official IInArchive/IOutArchive and stream/callback interfaces with RAII.
 - Static MSVC CRT (/MT for Release); no third-party GUI or archive wrapper.
 - Worker thread, atomic progress/cancellation, main-thread UI updates.
+- Modern standard C++: ranges, span, concepts, format, source_location,
+  move_only_function, bit_cast, and feature-tested newer facilities.
 
 ## Scope and safety
 

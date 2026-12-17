@@ -15,13 +15,18 @@
 #include <thread>
 #include <mutex>
 #include <stdexcept>
+#include <format>
+#include <array>
+#include <utility>
+#include <chrono>
 
 using Microsoft::WRL::ComPtr;
 using namespace chaos;
 namespace {
 enum {Open=100,Create,Extract,Test,Cancel,Entries,Status,PreviousPage,NextPage};
 struct State {
-    HWND hwnd{},list{},status{},buttons[5]{},previous{},next{};
+    HWND hwnd{},list{},status{},previous{},next{};
+    std::array<HWND,5> buttons{};
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false;
     fs::path current,pendingPath;
     std::vector<Entry> entries,pending;
@@ -122,7 +127,7 @@ void show_page(State& s){
     if(count)ListView_EnsureVisible(s.list,0,FALSE);
     EnableWindow(s.previous,s.pageStart>0);
     EnableWindow(s.next,s.pageStart+count<s.entries.size());
-    auto text=std::to_wstring(count?s.pageStart+1:0)+L"–"+std::to_wstring(s.pageStart+count)+L" / "+std::to_wstring(s.entries.size())+L" items";
+    auto text=std::format(L"{}–{} / {} items",count?s.pageStart+1:0,s.pageStart+count,s.entries.size());
     SetWindowTextW(s.status,text.c_str());InvalidateRect(s.list,nullptr,TRUE);
 }
 void controls(State& s){
@@ -130,11 +135,11 @@ void controls(State& s){
     EnableWindow(s.buttons[2],!s.busy&&!s.current.empty());EnableWindow(s.buttons[3],!s.busy&&!s.current.empty());
     EnableWindow(s.buttons[4],s.busy);
 }
-using Job=std::function<void()>;
+using Job=std::move_only_function<void()>;
 void start(State& s,std::wstring text,Job job){
     if(s.busy)return;
     s.progress.total=0;s.progress.completed=0;s.progress.cancel=false;s.error.clear();s.done=false;s.busy=true;s.message=std::move(text);controls(s);
-    s.worker=std::jthread([&s,job=std::move(job)]{
+    s.worker=std::jthread([&s,job=std::move(job)]() mutable {
         try{job();}catch(const std::exception& e){s.error=wide(e.what());}catch(...){s.error=L"Unknown error";}
         std::lock_guard guard(s.lock);s.done=true;
     });
@@ -192,12 +197,12 @@ LRESULT CALLBACK wnd(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,26,L"en-US",s->title.GetAddressOf());
             s->write->CreateTextFormat(L"Segoe UI Variable",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13,L"en-US",s->subtitle.GetAddressOf());
         }
-        const wchar_t* names[]={L"Open",L"Create",L"Extract all",L"Test",L"Cancel"};
-        for(int i=0;i<5;++i){s->buttons[i]=CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open+i)),nullptr,nullptr);}
+        constexpr std::array names{L"Open",L"Create",L"Extract all",L"Test",L"Cancel"};
+        for(int i=0;i<std::ssize(names);++i){s->buttons[i]=CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open+i)),nullptr,nullptr);}
         s->list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Entries),nullptr,nullptr);
         ListView_SetExtendedListViewStyle(s->list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
-        const wchar_t* cols[]={L"Archive path",L"Size (bytes)",L"Type"};
-        for(int i=0;i<3;++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
+        constexpr std::array cols{L"Archive path",L"Size (bytes)",L"Type"};
+        for(int i=0;i<std::ssize(cols);++i){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=const_cast<wchar_t*>(cols[i]);c.cx=100;ListView_InsertColumn(s->list,i,&c);}
         s->status=CreateWindowW(L"STATIC",s->message.c_str(),WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,0,0,hwnd,reinterpret_cast<HMENU>(Status),nullptr,nullptr);
         s->previous=CreateWindowW(L"BUTTON",L"Previous",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(PreviousPage),nullptr,nullptr);
         s->next=CreateWindowW(L"BUTTON",L"Next",WS_CHILD|WS_VISIBLE|WS_TABSTOP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(NextPage),nullptr,nullptr);
