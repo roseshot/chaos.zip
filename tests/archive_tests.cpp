@@ -556,37 +556,49 @@ int main(int argc, char** argv) {
                     auto bytes = read_bytes(target);
                     bool badPassword = false;
                     try {
-                        edit(target, std::array{added}, p,
-                             EditOptions{.format = format, .password = [] { return std::optional{std::wstring(L"bad")}; }});
+                        edit(target, std::array{added}, p, EditOptions{.format = format, .password = [] {
+                                                                           return std::optional{std::wstring(L"bad")};
+                                                                       }});
                     } catch (...) {
                         badPassword = true;
                     }
                     require(badPassword && read_bytes(target) == bytes);
                     edit(target, std::array{added}, p, EditOptions{.format = format, .password = read.password});
                     auto entries = list(target, p, read);
-                    require(entries.size() == 2 && std::ranges::all_of(entries, [](const Entry& e) { return e.encrypted; }));
-                    auto original = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"hello.txt"; });
+                    require(entries.size() == 2 &&
+                            std::ranges::all_of(entries, [](const Entry& e) { return e.encrypted; }));
+                    auto original =
+                        std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"hello.txt"; });
                     require(original != entries.end());
-                    const std::array replacements{Replacement{static_cast<uint32_t>(original - entries.begin()), added}};
-                    edit(target, {}, p, EditOptions{.format = format, .replacements = replacements, .password = read.password});
+                    const std::array replacements{
+                        Replacement{static_cast<uint32_t>(original - entries.begin()), added}};
+                    edit(target, {}, p,
+                         EditOptions{.format = format, .replacements = replacements, .password = read.password});
                     entries = list(target, p, read);
-                    auto addedEntry = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"added.txt"; });
+                    auto addedEntry =
+                        std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"added.txt"; });
                     require(addedEntry != entries.end());
-                    const std::array rename{RenameEntry{static_cast<uint32_t>(addedEntry - entries.begin()), L"renamed.txt"}};
+                    const std::array rename{
+                        RenameEntry{static_cast<uint32_t>(addedEntry - entries.begin()), L"renamed.txt"}};
                     edit(target, {}, p, EditOptions{.format = format, .rename = rename, .password = read.password});
                     auto verify = root / (name + L"-out");
                     extract(target, verify, p, Conflict::fail, read);
-                    require(read_bytes(verify / L"hello.txt") == "added" && read_bytes(verify / L"renamed.txt") == "added");
+                    require(read_bytes(verify / L"hello.txt") == "added" &&
+                            read_bytes(verify / L"renamed.txt") == "added");
                     entries = list(target, p, read);
-                    auto removeEntry = std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"renamed.txt"; });
+                    auto removeEntry =
+                        std::ranges::find_if(entries, [](const Entry& e) { return e.path == L"renamed.txt"; });
                     require(removeEntry != entries.end());
                     const std::array remove{static_cast<uint32_t>(removeEntry - entries.begin())};
                     edit(target, {}, p, EditOptions{.remove = remove, .format = format, .password = read.password});
                     require(list(target, p, read).size() == 1);
                     test(target, p, read);
                     bool needsPassword = false;
-                    try { (void)list(target, p, ReadOptions{.format = format}); }
-                    catch (...) { needsPassword = true; }
+                    try {
+                        (void)list(target, p, ReadOptions{.format = format});
+                    } catch (...) {
+                        needsPassword = true;
+                    }
                     require(needsPassword == headers);
                 }
             }
@@ -605,7 +617,8 @@ int main(int argc, char** argv) {
                 const std::array directReplace{Replacement{static_cast<uint32_t>(original - contents.begin()), input}};
                 edit(editable, {}, p, EditOptions{.replacements = directReplace});
                 contents = list(editable, p);
-                require(contents.size() == 2 && std::ranges::any_of(contents, [](const Entry& e) { return e.path == L"hello.txt"; }));
+                require(contents.size() == 2 &&
+                        std::ranges::any_of(contents, [](const Entry& e) { return e.path == L"hello.txt"; }));
                 auto verify = root / (std::wstring_view(format) == L"zip" ? L"zip-edit-out" : L"7z-edit-out");
                 extract(editable, verify, p);
                 require(read_bytes(verify / L"nested" / L"added.txt") == "added");

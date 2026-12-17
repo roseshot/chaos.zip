@@ -1600,7 +1600,11 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
     bool encryptedArchive = false, encryptedHeaders = false;
     std::wstring detectedFormat;
     std::vector<std::pair<std::wstring, bool>> expectedEncryption;
-    struct ReplacementRevision { fs::path disk; uintmax_t size; fs::file_time_type time; };
+    struct ReplacementRevision {
+        fs::path disk;
+        uintmax_t size;
+        fs::file_time_type time;
+    };
     std::vector<ReplacementRevision> replacementRevisions;
     {
         Session session(dest, progress, password, options.format);
@@ -1624,8 +1628,8 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             const auto attr = attributes(replacement.disk);
             if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY))
                 throw std::runtime_error("Replacement must be one regular file");
-            replacementRevisions.push_back({replacement.disk, fs::file_size(replacement.disk),
-                                            fs::last_write_time(replacement.disk)});
+            replacementRevisions.push_back(
+                {replacement.disk, fs::file_size(replacement.disk), fs::last_write_time(replacement.disk)});
             auto files = collect_inputs(dest, std::span{&replacement.disk, size_t{1}}, progress);
             if (files.size() != 1 || files.front().directory)
                 throw std::runtime_error("Replacement must be one regular file");
@@ -1770,8 +1774,7 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             check(properties->SetProperties(&key, &value.v, 1), "Preserve archive encryption");
             for (const auto& item : items)
                 if (!item.directory && item.size)
-                    expectedEncryption.emplace_back(normalized_name(item.name),
-                                                    item.old == newItem || item.encrypted);
+                    expectedEncryption.emplace_back(normalized_name(item.name), item.old == newItem || item.encrypted);
         }
         ComPtr<IArchiveUpdateCallback> cb;
         cb.Attach(new Update(items, progress, defaults, session.arc.Get(), encryptedArchive ? &password : nullptr));
@@ -1788,8 +1791,8 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
             headerPrompt = true;
             return password.value;
         };
-        auto listing = inspect(out.temporary, progress,
-                               ReadOptions{.password = verifyPassword, .format = detectedFormat});
+        auto listing =
+            inspect(out.temporary, progress, ReadOptions{.password = verifyPassword, .format = detectedFormat});
         if (!listing.entries.empty() && headerPrompt != encryptedHeaders)
             throw std::runtime_error("Updated archive changed header encryption; original retained");
         std::vector<std::pair<std::wstring, bool>> actual;
@@ -1806,7 +1809,8 @@ void edit(const fs::path& path, std::span<const fs::path> additions, Progress& p
     if (progress.cancel)
         throw std::runtime_error("Cancelled");
     for (const auto& replacement : replacementRevisions)
-        if (fs::file_size(replacement.disk) != replacement.size || fs::last_write_time(replacement.disk) != replacement.time)
+        if (fs::file_size(replacement.disk) != replacement.size ||
+            fs::last_write_time(replacement.disk) != replacement.time)
             throw std::runtime_error("Replacement file changed while updating; save it and try again");
     if (fs::file_size(dest) != originalSize || fs::last_write_time(dest) != originalTime)
         throw std::runtime_error("Archive changed during update; reopen it before continuing");

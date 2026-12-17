@@ -71,7 +71,7 @@ enum {
 constexpr std::array<int, hk::count> shortcutCommands{
     Open,      Create,     CloseArchive, Add,      Remove,     Extract,        ExtractSelected, ExtractAll, Test,
     Cancel,    Rename,     NewFolder,    Refresh,  Up,         ActivateEntry,  SelectAll,       CopyPaths,  Properties,
-    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp, WriteBack};
+    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp,         WriteBack};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -1310,9 +1310,9 @@ void add_from(State& s, std::vector<fs::path> files) {
            format = std::move(format)] {
               check_revision(source, stamp);
               auto password = operation_password(s.hwnd);
-              chaoszip::edit(source, files, s.progress,
-                             EditOptions{.directory = directory, .conflict = conflict, .format = format,
-                                         .password = password});
+              chaoszip::edit(
+                  source, files, s.progress,
+                  EditOptions{.directory = directory, .conflict = conflict, .format = format, .password = password});
               load_pending(s, source, ReadOptions{.password = password, .format = format});
           });
 }
@@ -1647,7 +1647,7 @@ bool dispatch_shortcut(State& s, const MSG& message) {
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
     if (id == WriteBack && (!s.externalCopy || s.externalCopy->archive != s.current ||
-                           s.externalCopy->archiveRevision != s.currentRevision))
+                            s.externalCopy->archiveRevision != s.currentRevision))
         return false;
     // Consume repeats so one held key cannot reopen modal dialogs or repeat deletion.
     if ((message.lParam & (static_cast<LPARAM>(1) << 30)) == 0)
@@ -1689,8 +1689,9 @@ void command(State& s, int id) {
         auto copy = *s.externalCopy;
         if (copy.index >= s.entries.size() || s.entries[copy.index].path != copy.entryPath)
             throw std::runtime_error("The original entry is no longer available");
-        auto question = std::format(L"Replace {} with the contents of {}?\nSave the file in the external application before continuing.",
-                                    copy.entryPath, copy.disk.wstring());
+        auto question = std::format(
+            L"Replace {} with the contents of {}?\nSave the file in the external application before continuing.",
+            copy.entryPath, copy.disk.wstring());
         if (MessageBoxW(s.hwnd, question.c_str(), L"Write back external file",
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;
@@ -1769,7 +1770,8 @@ void command(State& s, int id) {
             check_revision(source, stamp);
             auto renames = rename_entries(s.entries, row, name);
             auto password = operation_password(s.hwnd);
-            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .rename = renames, .password = password});
+            chaoszip::edit(source, {}, s.progress,
+                           EditOptions{.format = format, .rename = renames, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
         return;
@@ -1786,7 +1788,8 @@ void command(State& s, int id) {
             check_revision(source, stamp);
             const std::array folders{path};
             auto password = operation_password(s.hwnd);
-            chaoszip::edit(source, {}, s.progress, EditOptions{.format = format, .folders = folders, .password = password});
+            chaoszip::edit(source, {}, s.progress,
+                           EditOptions{.format = format, .folders = folders, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
         return;
@@ -1897,7 +1900,8 @@ void command(State& s, int id) {
         start(s, L"Updating archive", [&s, source, stamp, indices = std::move(indices), format = std::move(format)] {
             check_revision(source, stamp);
             auto password = operation_password(s.hwnd);
-            chaoszip::edit(source, {}, s.progress, EditOptions{.remove = indices, .format = format, .password = password});
+            chaoszip::edit(source, {}, s.progress,
+                           EditOptions{.remove = indices, .format = format, .password = password});
             load_pending(s, source, ReadOptions{.password = password, .format = format});
         });
     }
