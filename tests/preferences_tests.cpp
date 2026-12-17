@@ -170,15 +170,14 @@ void preferences() {
     require(first.set_appearance(newAppearance));
     require(second.set_hotkeys(keys));
     auto combined = cfg::load(config);
-    require(combined.appearance == newAppearance && combined.hotkeys == keys &&
-            combined.single_instance && combined.size_units == si);
+    require(combined.appearance == newAppearance && combined.hotkeys == keys && combined.single_instance &&
+            combined.size_units == si);
     require(!second.toggle_single_instance()); // Read latest disk preference.
     require(!cfg::load(config).single_instance);
     cfg::Session unsaved;
     unsaved.open(configRoot / L"missing" / cfg::filename);
     require(!unsaved.toggle_size_units() && unsaved.values().size_units == si);
     require(!unsaved.set_appearance(newAppearance) && unsaved.values().appearance == newAppearance);
-
 }
 
 }

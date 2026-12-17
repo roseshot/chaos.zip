@@ -14,10 +14,14 @@ class OwnedFont {
 public:
     OwnedFont() = default;
     explicit OwnedFont(HFONT value) noexcept : value_(value) {}
-    ~OwnedFont() { reset(); }
+    ~OwnedFont() {
+        reset();
+    }
     OwnedFont(const OwnedFont&) = delete;
     OwnedFont& operator=(const OwnedFont&) = delete;
-    [[nodiscard]] HFONT get() const noexcept { return value_; }
+    [[nodiscard]] HFONT get() const noexcept {
+        return value_;
+    }
     void reset(HFONT value = nullptr) noexcept {
         if (value_ == value)
             return;
@@ -25,6 +29,7 @@ public:
             DeleteObject(value_);
         value_ = value;
     }
+
 private:
     HFONT value_{};
 };

@@ -19,9 +19,11 @@ void controls(State& s) {
     EnableWindow(s.window.search, !s.busy && opened);
     EnableWindow(s.window.list, !s.busy);
     EnableWindow(s.window.tabBar, !s.busy);
-    EnableWindow(s.window.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
+    EnableWindow(s.window.up,
+                 !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
     EnableWindow(s.window.previous, !s.busy && s.workspace.active().pageStart > 0);
-    EnableWindow(s.window.next, !s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size());
+    EnableWindow(s.window.next,
+                 !s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size());
     if (s.window.menu) {
         for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab, SingleInstance})
             EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
@@ -33,7 +35,8 @@ void controls(State& s) {
                            MF_BYCOMMAND |
                                (!s.busy && opened && s.workspace.active().parents.empty() ? MF_ENABLED : MF_GRAYED));
         for (int id : {NextTab, PreviousTab})
-            EnableMenuItem(s.window.menu, id, MF_BYCOMMAND | (!s.busy && s.workspace.count() > 1 ? MF_ENABLED : MF_GRAYED));
+            EnableMenuItem(s.window.menu, id,
+                           MF_BYCOMMAND | (!s.busy && s.workspace.count() > 1 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.window.menu, PreviousPage,
                        MF_BYCOMMAND | (!s.busy && s.workspace.active().pageStart > 0 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.window.menu, NextPage,

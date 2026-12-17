@@ -34,7 +34,8 @@ void publish_view(State& s) {
     auto address =
         s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
     SetWindowTextW(s.window.address, address.c_str());
-    EnableWindow(s.window.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
+    EnableWindow(s.window.up,
+                 !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
     show_page(s);
 }
 void rebuild(State& s, std::wstring directory, std::wstring query, int column, bool descending) {

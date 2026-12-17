@@ -36,8 +36,8 @@ bool Session::set_hotkeys(const hotkeys::Bindings& value) {
     return persist(Section::hotkeys);
 }
 bool Session::toggle_size_units() {
-    values_.size_units = values_.size_units == display::UnitSystem::iec
-                             ? display::UnitSystem::si : display::UnitSystem::iec;
+    values_.size_units =
+        values_.size_units == display::UnitSystem::iec ? display::UnitSystem::si : display::UnitSystem::iec;
     return persist(Section::size_units);
 }
 bool Session::toggle_single_instance() {

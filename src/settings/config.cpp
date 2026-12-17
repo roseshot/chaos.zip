@@ -128,8 +128,7 @@ void save(const fs::path& path, const Settings& settings) {
         throw std::runtime_error("Cannot publish portable configuration");
 }
 namespace {
-template<class Change>
-Settings update_config(const fs::path& path, Change change) {
+template <class Change> Settings update_config(const fs::path& path, Change change) {
     auto name = L"Local\\" + instance::scope(fs::absolute(path).parent_path()) + L".config";
     struct Lock {
         HANDLE mutex{};
@@ -172,10 +171,8 @@ void save_section(const fs::path& path, const Settings& settings, Section sectio
     });
 }
 bool toggle_single_instance(const fs::path& path) {
-    return update_config(path, [](Settings& current) {
-        current.single_instance = !current.single_instance;
-    }).single_instance;
+    return update_config(path, [](Settings& current) { current.single_instance = !current.single_instance; })
+        .single_instance;
 }
-
 
 }

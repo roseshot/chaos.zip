@@ -147,8 +147,8 @@ LRESULT draw_list(State& s, NMLVCUSTOMDRAW& draw) {
         int image = draw.iSubItem == 0 ? row_image(s, rowIndex) : -1;
         if (image >= 0 && s.icons.shellImages)
             textRect.left = std::min(textRect.right, textRect.left + s.render.px(26));
-        if (draw_cell(s.render, s.settings.values().appearance, draw.nmcd.hdc, textRect, text, s.render.listText.Get(), fg, bg,
-                      draw.iSubItem == 1 || draw.iSubItem == 3)) {
+        if (draw_cell(s.render, s.settings.values().appearance, draw.nmcd.hdc, textRect, text, s.render.listText.Get(),
+                      fg, bg, draw.iSubItem == 1 || draw.iSubItem == 3)) {
             if (image >= 0 && s.icons.shellImages) {
                 auto iconRect = rect;
                 iconRect.right = textRect.left;

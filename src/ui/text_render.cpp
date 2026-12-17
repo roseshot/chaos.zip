@@ -50,7 +50,8 @@ InstalledFonts installed_fonts(RenderResources& render) {
     std::ranges::sort(result.mono);
     return result;
 }
-std::wstring resolved_font(RenderResources& render, std::wstring_view requested, std::wstring_view fallback, bool mono) {
+std::wstring resolved_font(RenderResources& render, std::wstring_view requested, std::wstring_view fallback,
+                           bool mono) {
     if (!render.write)
         return std::wstring(fallback);
     ComPtr<IDWriteFontCollection> collection;
@@ -85,13 +86,13 @@ std::wstring resolved_font(RenderResources& render, std::wstring_view requested,
 D2D1_COLOR_F colorf(COLORREF color) {
     return D2D1::ColorF(GetRValue(color) / 255.f, GetGValue(color) / 255.f, GetBValue(color) / 255.f);
 }
-ComPtr<IDWriteTextLayout> make_text(RenderResources& render, const ap::Preferences& prefs, std::wstring_view text, IDWriteTextFormat* format, float width,
-                                    float height, bool mixed, bool right) {
+ComPtr<IDWriteTextLayout> make_text(RenderResources& render, const ap::Preferences& prefs, std::wstring_view text,
+                                    IDWriteTextFormat* format, float width, float height, bool mixed, bool right) {
     ComPtr<IDWriteTextLayout> layout;
     if (!render.write || !format || !std::in_range<UINT32>(text.size()) || width <= 0 || height <= 0)
         return layout;
     if (FAILED(render.write->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), format, width, height,
-                                         layout.GetAddressOf())))
+                                              layout.GetAddressOf())))
         return {};
     layout->SetTextAlignment(right ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
     ComPtr<IDWriteInlineObject> ellipsis;
@@ -114,8 +115,7 @@ ComPtr<IDWriteTextLayout> make_text(RenderResources& render, const ap::Preferenc
     if (mixed)
         for (auto run : ap::runs(text)) {
             DWRITE_TEXT_RANGE range{run.start, run.length};
-            if (prefs.mode == ap::Mono::latin &&
-                (run.script == ap::Script::digit || run.script == ap::Script::latin)) {
+            if (prefs.mode == ap::Mono::latin && (run.script == ap::Script::digit || run.script == ap::Script::latin)) {
                 layout->SetFontFamilyName(render.monoFamily.c_str(), range);
                 layout->SetFontSize(render.font_dip(prefs.mono_pt), range);
             } else if (run.script == ap::Script::cjk) {
@@ -126,8 +126,8 @@ ComPtr<IDWriteTextLayout> make_text(RenderResources& render, const ap::Preferenc
         }
     return layout;
 }
-bool draw_cell(RenderResources& render, const ap::Preferences& prefs, HDC dc, RECT rect, std::wstring_view text, IDWriteTextFormat* format, COLORREF fg, COLORREF bg,
-               bool right, bool fill) {
+bool draw_cell(RenderResources& render, const ap::Preferences& prefs, HDC dc, RECT rect, std::wstring_view text,
+               IDWriteTextFormat* format, COLORREF fg, COLORREF bg, bool right, bool fill) {
     if (rect.right <= rect.left || rect.bottom <= rect.top || !render.factory || !format)
         return false;
     if (!render.dcTarget) {

@@ -69,7 +69,8 @@ void command(State& s, int id) {
     if (id == SingleInstance) {
         const bool enabled = s.settings.toggle_single_instance();
         CheckMenuItem(s.window.menu, SingleInstance, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
-        MessageBoxW(s.window.hwnd, L"Single-instance preference saved. Close all chaos.zip windows and restart to apply it.",
+        MessageBoxW(s.window.hwnd,
+                    L"Single-instance preference saved. Close all chaos.zip windows and restart to apply it.",
                     L"Single instance", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -151,7 +152,8 @@ void command(State& s, int id) {
         auto source = s.workspace.active().current;
         auto format = s.workspace.active().currentFormat;
         start(s, L"Refreshing archive", [&s, source, format] {
-            load_pending(s, source, ReadOptions{.password = prompt_for(s.window.hwnd), .format = format}, ViewPolicy::retain);
+            load_pending(s, source, ReadOptions{.password = prompt_for(s.window.hwnd), .format = format},
+                         ViewPolicy::retain);
         });
         return;
     }
@@ -242,18 +244,20 @@ void command(State& s, int id) {
     }
     if (id == Properties && !s.workspace.active().current.empty()) {
         auto rows = selected_rows(s);
-        auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}",
-                                s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
-                                display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
-                                s.workspace.active().entries.size());
+        auto text =
+            std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}",
+                        s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
+                        display::size_detail(s.workspace.active().currentRevision.size, s.settings.values().size_units),
+                        s.workspace.active().entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += L"\n\nEntry: " + row.path;
             if (row.index) {
                 const auto& entry = s.workspace.active().entries[*row.index];
-                text += std::format(
-                    L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.settings.values().size_units),
-                    display::size_detail(entry.packed, s.settings.values().size_units), entry.encrypted ? L"Yes" : L"No");
+                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}",
+                                    display::size_detail(entry.size, s.settings.values().size_units),
+                                    display::size_detail(entry.packed, s.settings.values().size_units),
+                                    entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
             } else
@@ -307,8 +311,8 @@ void command(State& s, int id) {
         }
         auto question =
             std::format(L"Remove {} selected archive entries, including selected folders' contents?", indices.size());
-        if (MessageBoxW(s.window.hwnd, question.c_str(), L"Remove from archive", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) !=
-            IDYES)
+        if (MessageBoxW(s.window.hwnd, question.c_str(), L"Remove from archive",
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
             return;
         auto source = s.workspace.active().current;
         auto stamp = s.workspace.active().currentRevision;
@@ -328,8 +332,9 @@ void command(State& s, int id) {
             return;
         }
         if (id == Extract && !indices.empty()) {
-            int scope = MessageBoxW(s.window.hwnd, L"Extract selected entries? Choose No to extract the entire archive.",
-                                    L"Extract archive", MB_YESNOCANCEL | MB_ICONQUESTION);
+            int scope =
+                MessageBoxW(s.window.hwnd, L"Extract selected entries? Choose No to extract the entire archive.",
+                            L"Extract archive", MB_YESNOCANCEL | MB_ICONQUESTION);
             if (scope == IDCANCEL)
                 return;
             if (scope == IDNO)
@@ -361,8 +366,9 @@ void command(State& s, int id) {
         start(s, L"Extracting",
               [&s, source, stamp, dest, conflict, indices = std::move(indices), format = std::move(format)] {
                   check_revision(source, stamp);
-                  chaoszip::extract(source, dest, s.task.progress(), conflict,
-                                    ReadOptions{.password = prompt_for(s.window.hwnd), .indices = indices, .format = format});
+                  chaoszip::extract(
+                      source, dest, s.task.progress(), conflict,
+                      ReadOptions{.password = prompt_for(s.window.hwnd), .indices = indices, .format = format});
               });
     }
     if (id == Test && !s.workspace.active().current.empty()) {
@@ -371,7 +377,8 @@ void command(State& s, int id) {
         auto format = s.workspace.active().currentFormat;
         start(s, L"Testing integrity", [&s, path, stamp, format = std::move(format)] {
             check_revision(path, stamp);
-            chaoszip::test(path, s.task.progress(), ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
+            chaoszip::test(path, s.task.progress(),
+                           ReadOptions{.password = prompt_for(s.window.hwnd), .format = format});
         });
     }
 }

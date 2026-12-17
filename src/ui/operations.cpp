@@ -63,10 +63,11 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
               check_revision(source, stamp);
               auto temp = temporary_directory();
               const std::array chosen{index};
-              chaoszip::extract(
-                  source, temp->path, s.task.progress(), Conflict::fail,
-                  ReadOptions{
-                      .password = prompt_for(s.window.hwnd), .indices = chosen, .format = format, .restore_metadata = false});
+              chaoszip::extract(source, temp->path, s.task.progress(), Conflict::fail,
+                                ReadOptions{.password = prompt_for(s.window.hwnd),
+                                            .indices = chosen,
+                                            .format = format,
+                                            .restore_metadata = false});
               auto file = temp->path / relative;
               if (!fs::is_regular_file(file))
                   throw std::runtime_error("Archive entry did not produce a regular file");
