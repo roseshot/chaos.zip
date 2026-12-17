@@ -200,9 +200,8 @@ If the portable directory is read-only, changes apply for the current session.
 
 One UTF-8 INI file, `chaoszip.ini`, stores `[appearance]` and `[hotkeys]`.
 Both settings dialogs save the entire in-memory configuration through a shared
-atomic file replacement path. Missing sections use defaults. On first launch
-without the unified file, the application imports legacy appearance (UTF-16LE)
-and hotkey files. It removes canonical legacy files only after publishing and
-verifying the unified file; altered, unreadable or unrecognized legacy content
-is retained and a warning is shown. An existing unified file takes precedence.
+atomic file replacement path. Missing files or sections use defaults; the
+application creates the file on the first successful settings save.
+Only the current UTF-8 INI layout is supported. This is a breaking configuration
+reset: no previous formats are read, converted or removed automatically.
 No persistent backup or separate per-feature config is created by normal saves.

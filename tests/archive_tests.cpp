@@ -124,7 +124,7 @@ int main(int argc,char** argv){
         require(fs::create_directory(configRoot));
         struct ConfigCleanup{fs::path p;~ConfigCleanup(){std::error_code ec;fs::remove_all(p,ec);}} configCleanup{configRoot};
         auto config=configRoot/cfg::filename;
-        require(cfg::load_or_migrate(config).settings==cfg::Settings{} && !fs::exists(config));
+        require(cfg::load(config)==cfg::Settings{} && !fs::exists(config));
         cfg::save(config,settings);require(cfg::load(config)==settings);
         settings.appearance.ui_pt=18;cfg::save(config,settings);
         require(cfg::load(config).hotkeys==keys);
@@ -132,24 +132,16 @@ int main(int argc,char** argv){
         require(cfg::load(config).appearance.ui_pt==18);
         require(std::distance(fs::directory_iterator(configRoot),fs::directory_iterator{})==1);
         fs::remove(config);
-        auto legacyAppearance=configRoot/L"chaoszip.appearance.ini";
-        auto legacyHotkeys=configRoot/L"chaoszip.hotkeys.ini";
-        {
-            std::ofstream file(legacyAppearance,std::ios::binary);
-            file.put(static_cast<char>(0xff));file.put(static_cast<char>(0xfe));
-            for(wchar_t c:ap::serialize(prefs)){file.put(static_cast<char>(c&255));file.put(static_cast<char>((c>>8)&255));}
-        }
-        {std::ofstream file(legacyHotkeys,std::ios::binary);file<<hk::serialize(keys);}
-        auto migrated=cfg::load_or_migrate(config);
-        require(!migrated.migration_incomplete && migrated.settings==cfg::Settings{prefs,keys});
-        require(cfg::load(config)==migrated.settings && !fs::exists(legacyAppearance)&&!fs::exists(legacyHotkeys));
+        require(cfg::load(config)==cfg::Settings{} && !fs::exists(config));
+        cfg::save(config,cfg::Settings{});
+        require(cfg::load(config)==cfg::Settings{});
         require(std::distance(fs::directory_iterator(configRoot),fs::directory_iterator{})==1);
-        // An existing unified configuration wins, and unknown legacy content is never deleted.
-        {std::ofstream file(legacyHotkeys,std::ios::binary);file<<"unknown_command=12,0\n";}
-        require(cfg::load_or_migrate(config).settings==migrated.settings && fs::exists(legacyHotkeys));
-        fs::remove(config);
-        auto partial=cfg::load_or_migrate(config);
-        require(partial.migration_incomplete && fs::exists(config) && fs::exists(legacyHotkeys));
+        // A failed save must not destroy the current configuration.
+        auto invalidSettings=settings;invalidSettings.appearance.ui_pt=0;
+        bool saveRejected=false;
+        try{cfg::save(config,invalidSettings);}catch(...){saveRejected=true;}
+        require(saveRejected && cfg::load(config)==cfg::Settings{});
+        require(std::distance(fs::directory_iterator(configRoot),fs::directory_iterator{})==1);
         require(safe_relative(L"folder/a.txt")==fs::path(L"folder\\a.txt"));
         for(const auto* p:{L"..\\escape",L"C:\\escape",L"\\root",L"a//b",L"a:stream",L"aux.txt",L"dir\\COM1",L"trailing.",L"dot\\..",L"NUL .txt",L"COM\u00b9.txt"}){
             bool rejected=false;try{(void)safe_relative(p);}catch(...){rejected=true;}require(rejected);

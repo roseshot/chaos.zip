@@ -66,7 +66,7 @@ struct State {
     UINT dpi=96;bool dark=false,busy=false,done=false,closing=false,highContrast=false;
     cfg::Settings config;
     fs::path configPath;
-    bool configWarning=false;
+    bool configLoadFailed=false;
     double textScale=1.0,layoutScale=1.0;
     std::wstring uiFamily,listFamily,monoFamily,cjkFamily;
     HFONT uiFont{},listFont{},monoFont{};
@@ -1382,7 +1382,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     try{winrt::init_apartment(winrt::apartment_type::single_threaded);}catch(...){return 1;}
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS};InitCommonControlsEx(&cc);
     State s;
-    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.configPath=fs::path(path).parent_path()/cfg::filename;auto loaded=cfg::load_or_migrate(s.configPath);s.config=std::move(loaded.settings);s.configWarning=loaded.migration_incomplete;}}catch(...){s.configWarning=true;}
+    try{std::wstring path(32768,L'\0');auto length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(length&&length<path.size()){path.resize(length);s.configPath=fs::path(path).parent_path()/cfg::filename;s.config=cfg::load(s.configPath);}else s.configLoadFailed=true;}catch(...){s.configLoadFailed=true;}
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=wnd;wc.lpszClassName=L"chaoszip.Main";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"chaos.zip",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,900,620,nullptr,nullptr,instance,&s);
@@ -1391,7 +1391,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     winrt::event_token textToken{};bool subscribed=false;
     try{settings=winrt::Windows::UI::ViewManagement::UISettings();textToken=settings.TextScaleFactorChanged([hwnd](auto const&,auto const&){PostMessageW(hwnd,textScaleChanged,0,0);});subscribed=true;}catch(...){}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);
-    if(s.configWarning)MessageBoxW(hwnd,L"Some existing settings could not be loaded or migrated completely. Original legacy files have been retained when necessary.",L"chaos.zip configuration",MB_ICONWARNING);
+    if(s.configLoadFailed)MessageBoxW(hwnd,L"Could not load chaoszip.ini. Default settings are active for this session.",L"chaos.zip configuration",MB_ICONWARNING);
     int argc{};auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(argv){
         try{
             if(argc==2 && fs::is_regular_file(argv[1]))open_archive(s,argv[1]);

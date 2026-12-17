@@ -11,15 +11,9 @@ struct Settings {
     hotkeys::Bindings hotkeys=chaoszip::hotkeys::defaults();
     bool operator==(const Settings&) const=default;
 };
-struct LoadResult {
-    Settings settings;
-    bool migration_incomplete=false;
-};
 // UTF-8 INI, with independent section parsing and one publication path.
 [[nodiscard]] std::string serialize(const Settings&);
 [[nodiscard]] Settings parse(std::string_view);
 [[nodiscard]] Settings load(const std::filesystem::path&);
 void save(const std::filesystem::path&,const Settings&);
-// Only import legacy files if the unified configuration does not exist.
-[[nodiscard]] LoadResult load_or_migrate(const std::filesystem::path&);
 }
