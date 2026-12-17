@@ -62,7 +62,7 @@ Raw single-stream names fall back to the archive name. The volume callback suppo
 engine-requested sibling volume files; it refuses traversal and reparse targets.
 Encryption creation options remain implemented for 7z and ZIP; arbitrary future writer
 options are not inferred from the presence of ISetProperties.
-It does not yet support creating or updating multi-volume archives, encrypted archive updates, advanced codec settings,
+It does not yet support updating multi-volume archives, encrypted archive updates, advanced codec settings,
 shell registration, or full filesystem metadata restoration. Ordinary standalone, unencrypted 7z/ZIP
 archives can be updated through staged add, replace, skip and remove operations.
 Embedded or trailing-data archives are not rewritten. The original is retained until
@@ -149,3 +149,20 @@ Existing directories and skipped files are not altered. Unsupported or failed
 metadata restoration is reported as a warning, not a failed payload extraction.
 ACLs, alternate streams and links are not restored. Temporary viewing copies omit
 metadata restoration intentionally.
+
+### Numbered volumes and compression methods
+
+Create supports generic numbered splits (`archive.7z.001`, `.002`, ...), for any
+writable format exposed by the engine. Specify bytes or a binary unit such as
+`64MiB`. The first part is published last; existing numbered sets are not
+replaced. Compression uses a staged full archive followed by streaming splitting,
+so temporary disk use can approach twice the compressed size. Publishing a set
+is not a filesystem transaction; partial publication is rolled back best-effort.
+Open `.001` uses upstream Split's seekable stream and then probes the inner
+format without writing a merged archive. Explicit Split opens the raw transport.
+Format-specific multi-volume containers are handled only to the extent upstream
+callbacks support them; numbered sets cannot yet be edited in place. The GUI's
+external-change check currently covers the first part, not every sibling volume.
+7z and ZIP accept optional upstream method strings (e.g. `LZMA2:d=16m` or
+`Deflate`); 7z also exposes solid mode. Blank keeps engine defaults. The engine
+validates codec options; this is not a separate codec or method whitelist.

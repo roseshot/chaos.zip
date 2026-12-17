@@ -30,3 +30,7 @@ new folder, menus, keyboard shortcuts, properties, refresh/close, and mixed drag
 
 Basic workflows continued: temporary file opening, nested read-only archive views,
 parent navigation, timestamp and ordinary attribute preservation, regression tests.
+
+Basic archive batch: generic numbered volume creation, upstream seekable split
+reading, method strings and solid mode, roundtrip and conflict tests. Updating
+existing split sets and encrypted archives, and Explorer drag-out remain open.

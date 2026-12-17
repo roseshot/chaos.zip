@@ -190,6 +190,33 @@ int main(int argc,char** argv){
             p.reset();create(adaptive,std::array{input},p,Conflict::fail,
                 CreateOptions{.format=L"7z",.resources={.adaptive_memory=true}});
             test(adaptive,p);
+            for(const auto* format:{L"7z",L"zip"}){
+                p.reset();
+                auto base=root/(std::wstring(L"volumes.")+format);
+                CreateOptions options{.format=format,.volume_bytes=64};
+                if(std::wstring_view(format)==L"7z"){options.method=L"LZMA2:d=16m";options.solid=false;}
+                else options.method=L"Deflate";
+                auto first=create(base,std::array{input},p,Conflict::fail,options);
+                require(first==fs::path(base.wstring()+L".001") && !fs::exists(base));
+                require(fs::exists(fs::path(base.wstring()+L".002")));
+                auto split=inspect(first,p);require(split.format==format && split.entries.size()==1);
+                test(first,p,ReadOptions{.format=split.format});
+                auto target=root/(std::wstring(L"volumes-out-")+format);
+                extract(first,target,p,Conflict::fail,ReadOptions{.format=split.format});
+                std::ifstream data(target/L"hello.txt",std::ios::binary);
+                require(std::string(std::istreambuf_iterator<char>(data),{})=="hello chaos");
+                auto raw=inspect(first,p,ReadOptions{.format=L"Split"});
+                require(raw.format==L"Split" && raw.entries.size()==1);
+                bool collision=false;
+                try{create(base,std::array{input},p,Conflict::replace,options);}catch(...){collision=true;}
+                require(collision);
+                test(first,p,ReadOptions{.format=split.format});
+                bool editRejected=false;
+                const std::array remove{uint32_t{0}};
+                try{edit(first,{},p,EditOptions{.remove=remove,.format=split.format});}catch(...){editRejected=true;}
+                require(editRejected);
+                test(first,p,ReadOptions{.format=split.format});
+            }
             create(arc,std::array{input},p);
             // Detection is driven by content, not the extension.
             auto disguised=root/L"renamed.zip",extensionless=root/L"extensionless";

@@ -261,20 +261,21 @@ struct PasswordContext {
 };
 class OpenCallback final:public Ref<OpenCallback,IArchiveOpenCallback,&IID_IArchiveOpenCallback,ICryptoGetTextPassword,IArchiveOpenVolumeCallback>{
     Progress& p_;PasswordContext& password_;fs::path path_;
+    std::wstring logical_name_;std::optional<UInt64> logical_size_;
 public:
     bool opened_volume=false;
-    OpenCallback(Progress& p,PasswordContext& password,const fs::path& path):p_(p),password_(password),path_(fs::absolute(path)){}
+    OpenCallback(Progress& p,PasswordContext& password,const fs::path& path,std::wstring logicalName={},std::optional<UInt64> logicalSize={}):p_(p),password_(password),path_(fs::absolute(path)),logical_name_(std::move(logicalName)),logical_size_(logicalSize){}
     HRESULT STDMETHODCALLTYPE GetProperty(PROPID id,PROPVARIANT* value) noexcept override{
         if(!value)return E_POINTER;
         PropVariantInit(value);
         try{
             if(id==kpidName){
-                auto name=path_.filename().wstring();
+                auto name=logical_name_.empty()?path_.filename().wstring():logical_name_;
                 value->bstrVal=SysAllocStringLen(name.data(),static_cast<UINT>(name.size()));
                 if(!value->bstrVal)return E_OUTOFMEMORY;
                 value->vt=VT_BSTR;
             }else if(id==kpidSize){
-                value->uhVal.QuadPart=fs::file_size(path_);value->vt=VT_UI8;
+                value->uhVal.QuadPart=logical_size_?*logical_size_:fs::file_size(path_);value->vt=VT_UI8;
             }else if(id==kpidIsDir){
                 value->boolVal=VARIANT_FALSE;value->vt=VT_BOOL;
             }else if(id==kpidAttrib){
@@ -288,6 +289,8 @@ public:
         if(!stream)return E_POINTER;
         *stream=nullptr;
         if(p_.cancel)return E_ABORT;
+        // A joined numbered stream is already complete; do not follow a second volume chain.
+        if(logical_size_)return S_FALSE;
         if(!name||!*name)return E_INVALIDARG;
         try{
             auto relative=safe_relative(name);
@@ -380,6 +383,8 @@ std::vector<Handler> handlers(Library& lib,bool probe){
             update.v.vt==VT_BOOL && update.v.boolVal!=VARIANT_FALSE;
         handler.info.password=handler.id==sevenZipId || handler.id==zipId;
         handler.info.header_encryption=handler.id==sevenZipId;
+        handler.info.method_options=handler.id==sevenZipId || handler.id==zipId;
+        handler.info.solid_options=handler.id==sevenZipId;
         if(probe){
             ComPtr<IInArchive> reader;
             handler.info.readable=lib.create(&handler.id,&IID_IInArchive,reinterpret_cast<void**>(reader.GetAddressOf()))==S_OK && reader;
@@ -450,6 +455,8 @@ std::wstring fallback_name(const Handler& handler,const fs::path& path){
 }
 struct Session {
     Library lib;
+    ComPtr<IArchiveOpenCallback> split_callback;
+    ComPtr<IInArchive> split_archive;
     ComPtr<IInStream> stream;
     ComPtr<IArchiveOpenCallback> open_callback;
     OpenCallback* volume_callback{};
@@ -461,6 +468,30 @@ struct Session {
         progress.begin(Phase::scanning,ProgressUnit::unknown);
         stream.Attach(new In(path,&progress));
         auto available=handlers(lib,false);
+        fs::path logicalPath=path;
+        // Numeric volume names are a transport hint, not an archive format
+        // decision. Upstream Split validates the sequence and provides IInStream.
+        if(path.extension()==L".001" && !same_name(requested,L"Split")){
+            auto handler=std::ranges::find_if(available,[](const Handler& h){return same_name(h.info.name,L"Split");});
+            if(handler!=available.end()){
+                ComPtr<IInArchive> outer;
+                if(lib.create(&handler->id,&IID_IInArchive,reinterpret_cast<void**>(outer.GetAddressOf()))==S_OK && outer){
+                    ComPtr<IArchiveOpenCallback> callback;callback.Attach(new OpenCallback(progress,password,path));
+                    if(outer->Open(stream.Get(),nullptr,callback.Get())==S_OK){
+                        ComPtr<IInArchiveGetStream> getter;
+                        ComPtr<ISequentialInStream> sequential;
+                        ComPtr<IInStream> joined;
+                        if(outer->QueryInterface(IID_IInArchiveGetStream,reinterpret_cast<void**>(getter.GetAddressOf()))==S_OK &&
+                           getter->GetStream(0,sequential.GetAddressOf())==S_OK && sequential &&
+                           sequential->QueryInterface(IID_IInStream,reinterpret_cast<void**>(joined.GetAddressOf()))==S_OK && joined){
+                            logicalPath.replace_extension();
+                            split_callback=std::move(callback);split_archive=std::move(outer);stream=std::move(joined);
+                        }
+                    }
+                }
+                check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind volume stream");
+            }
+        }
         struct Candidate {
             const Handler* handler;
             size_t signature{};
@@ -469,11 +500,13 @@ struct Session {
             bool scan_tried=false;
         };
         std::vector<Candidate> candidates;
-        const UInt64 fileSize=fs::file_size(path);
+        UInt64 fileSize{};check(stream->Seek(0,FILE_END,&fileSize),"Read archive stream size");
+        check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive stream");
         for(const auto& handler:available){
             if(progress.cancel)throw std::runtime_error("Cancelled");
             if(!requested.empty() && !same_name(handler.info.name,requested))continue;
-            const bool extension=matches_extension(handler,path);
+            if(split_archive && same_name(handler.info.name,L"Split"))continue;
+            const bool extension=matches_extension(handler,logicalPath);
             // Upstream explicitly marks a few formats as extension-only for automatic open.
             if(requested.empty() && (handler.flags&NArcInfoFlags::kByExtOnlyOpen) && !extension)continue;
             candidates.push_back({&handler,requested.empty()?signature_match(*stream.Get(),handler,fileSize):0,extension});
@@ -494,11 +527,11 @@ struct Session {
             // Each attempt owns its callback and volume state; only the successful
             // one survives the open and remains valid through extraction.
             ComPtr<IArchiveOpenCallback> callback;
-            auto* volumes=new OpenCallback(progress,password,path);callback.Attach(volumes);
+            auto* volumes=new OpenCallback(progress,password,path,split_archive?logicalPath.filename().wstring():std::wstring{},split_archive?std::optional<UInt64>{fileSize}:std::nullopt);callback.Attach(volumes);
             check(stream->Seek(0,FILE_BEGIN,nullptr),"Rewind archive");
             const auto hr=candidate->Open(stream.Get(),scan?nullptr:&startOnly,callback.Get());
             if(hr==S_OK){
-                format=handler.id;format_name=handler.info.name;default_name=fallback_name(handler,path);
+                format=handler.id;format_name=handler.info.name;default_name=fallback_name(handler,logicalPath);
                 volume_callback=volumes;open_callback=std::move(callback);arc=std::move(candidate);return true;
             }
             candidate->Close();
@@ -536,9 +569,16 @@ struct Session {
             for(auto& item:candidates)
                 if(!(item.handler->flags&NArcInfoFlags::kPureStartOpen) && attempt(item,true))return;
         }
+        // Raw split data may not contain any recognized inner archive. Preserve
+        // the upstream Split view in automatic mode, rather than hiding it.
+        if(split_archive && requested.empty() && !progress.cancel){
+            auto handler=std::ranges::find_if(available,[](const Handler& h){return same_name(h.info.name,L"Split");});
+            format=handler->id;format_name=handler->info.name;default_name=logicalPath.filename().wstring();
+            arc=split_archive;open_callback=split_callback;return;
+        }
         throw std::runtime_error(progress.cancel?"Cancelled":"Unsupported or damaged archive");
     }
-    ~Session(){if(arc)arc->Close();}
+    ~Session(){if(arc)arc->Close();arc.Reset();stream.Reset();if(split_archive)split_archive->Close();}
 };
 HRESULT progress_total(Progress& p,UInt64 n) noexcept{p.total=n;return p.cancel?E_ABORT:S_OK;}
 HRESULT progress_done(Progress& p,const UInt64* n) noexcept{if(n)p.completed=*n;return p.cancel?E_ABORT:S_OK;}
@@ -744,7 +784,7 @@ void verify_editable(Session& s,const fs::path& path,const PasswordContext& pass
     if(s.format!=sevenZipId && s.format!=zipId)
         throw std::runtime_error("Editing this archive format is not implemented");
     if(password.requested)throw std::runtime_error("Encrypted archive updates are not implemented");
-    if(s.volume_callback->opened_volume)throw std::runtime_error("Multi-volume archive updates are not implemented");
+    if(s.split_archive || (s.volume_callback && s.volume_callback->opened_volume))throw std::runtime_error("Multi-volume archive updates are not implemented");
     // Rewriting an embedded archive or an archive with appended data would discard its host.
     std::array<unsigned char,6> magic{};
     std::ifstream in(path,std::ios::binary);
@@ -861,15 +901,78 @@ std::vector<Entry> list(const fs::path& p,Progress& progress,const ReadOptions& 
 }
 void extract(const fs::path& a,const fs::path& root,Progress& p,Conflict conflict,const ReadOptions& options){run_extract(a,root,p,false,conflict,options);}
 void test(const fs::path& a,Progress& p,const ReadOptions& options){run_extract(a,{},p,true,Conflict::fail,options);}
-void create(const fs::path& path,std::span<const fs::path> paths,Progress& progress,Conflict conflict,const CreateOptions& options){
+namespace {
+fs::path volume_path(const fs::path& base,uint64_t number){
+    return base.parent_path()/std::format(L"{}.{:03}",base.filename().wstring(),number);
+}
+void check_volume_destination(const fs::path& base){
+    const auto prefix=base.filename().wstring()+L".";
+    for(const auto& item:fs::directory_iterator(base.parent_path())){
+        auto name=item.path().filename().wstring();
+        if(name.size()<prefix.size()+3 || !same_name(std::wstring_view(name).substr(0,prefix.size()),prefix))continue;
+        auto suffix=std::wstring_view(name).substr(prefix.size());
+        if(std::ranges::all_of(suffix,[](wchar_t c){return c>=L'0'&&c<=L'9';}))
+            throw std::runtime_error("A numbered volume set already exists; choose an unused archive name");
+    }
+}
+fs::path publish_volumes(StagedFile& archive,const fs::path& base,uint64_t limit,Progress& progress){
+    archive.stream.Reset();
+    const auto size=fs::file_size(archive.temporary);
+    if(!size)throw std::runtime_error("Engine produced an empty archive stream");
+    if(!limit)throw std::invalid_argument("Volume size must be positive");
+    progress.begin(Phase::publishing,ProgressUnit::bytes,size);
+    ComPtr<IInStream> input;input.Attach(new In(archive.temporary,&progress,AccessPattern::sequential));
+    std::vector<std::unique_ptr<StagedFile>> parts;
+    std::vector<unsigned char> buffer(1u<<20);
+    uint64_t remaining=size,number=1;
+    while(remaining){
+        if(progress.cancel)throw std::runtime_error("Cancelled");
+        auto part=std::make_unique<StagedFile>(volume_path(base,number++),progress,AccessPattern::sequential);
+        uint64_t left=std::min(remaining,limit);
+        while(left){
+            auto request=static_cast<UInt32>(std::min<uint64_t>(left,buffer.size()));
+            UInt32 read{};check(input->Read(buffer.data(),request,&read),"Read staged archive");
+            if(!read)throw std::runtime_error("Unexpected end of staged archive");
+            UInt32 offset=0;
+            while(offset<read){
+                UInt32 written{};check(part->stream->Write(buffer.data()+offset,read-offset,&written),"Write volume");
+                if(!written)throw std::runtime_error("Unable to write archive volume");
+                offset+=written;
+            }
+            left-=read;remaining-=read;progress.completed=size-remaining;
+        }
+        part->stream.Reset();parts.push_back(std::move(part));
+    }
+    input.Reset();
+    // Keep the first part unpublished until all later parts are in place.
+    // Windows cannot atomically publish an entire volume set.
+    check_volume_destination(base);
+    std::vector<fs::path> published;
+    published.reserve(parts.size());
+    try{
+        for(auto it=parts.rbegin();it!=parts.rend();++it){
+            if(progress.cancel)throw std::runtime_error("Cancelled");
+            published.push_back((*it)->destination);
+            try{(*it)->commit(Conflict::fail);}catch(...){published.pop_back();throw;}
+        }
+    }catch(...){
+        for(const auto& path:published)DeleteFileW(path.c_str());
+        throw;
+    }
+    return parts.front()->destination;
+}
+}
+fs::path create(const fs::path& path,std::span<const fs::path> paths,Progress& progress,Conflict conflict,const CreateOptions& options){
     if(paths.empty())throw std::runtime_error("Select files or folders");
     auto dest=fs::absolute(path).lexically_normal();
     auto destAttr=attributes(dest);
     if(destAttr!=INVALID_FILE_ATTRIBUTES){
         if(destAttr&FILE_ATTRIBUTE_DIRECTORY)throw std::runtime_error("Archive output is a directory");
-        if(conflict==Conflict::skip)return;
+        if(options.volume_bytes)throw std::runtime_error("Choose an unused base name for a numbered archive");
+        if(conflict==Conflict::skip)return dest;
         if(conflict==Conflict::fail)throw std::runtime_error("Archive already exists");
     }
+    if(options.volume_bytes){if(!*options.volume_bytes)throw std::invalid_argument("Volume size must be positive");check_volume_destination(dest);}
     progress.begin(Phase::collecting,ProgressUnit::items);
     auto files=collect_inputs(dest,paths,progress);
     if(options.level && *options.level>9)throw std::invalid_argument("7-Zip compression level must be 0–9");
@@ -884,8 +987,8 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     ComPtr<IOutArchive> arc;
     check(lib.create(&selected->id,&IID_IOutArchive,reinterpret_cast<void**>(arc.GetAddressOf())),"Create archive writer");
     if(!arc)throw std::runtime_error("Engine returned no writer");
-    std::array<const wchar_t*,4> propertyNames{};
-    std::array<PROPVARIANT,4> values{};
+    std::array<const wchar_t*,6> propertyNames{};
+    std::array<PROPVARIANT,6> values{};
     UInt32 count=0;
     if(options.level){
         propertyNames[count]=L"x";values[count].vt=VT_UI4;values[count++].ulVal=*options.level;
@@ -909,6 +1012,18 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     if(memory){
         propertyNames[count]=L"memuse";values[count].vt=VT_UI8;values[count++].uhVal.QuadPart=*memory;
     }
+    Variant method;
+    if(!options.method.empty()){
+        if(!selected->info.method_options)throw std::invalid_argument("Method syntax is not implemented for this handler");
+        if(!std::in_range<UINT>(options.method.size()))throw std::invalid_argument("Method string exceeds ABI capacity");
+        method.v.vt=VT_BSTR;method.v.bstrVal=SysAllocStringLen(options.method.data(),static_cast<UINT>(options.method.size()));
+        if(!method.v.bstrVal)throw std::bad_alloc();
+        propertyNames[count]=selected->id==sevenZipId?L"0":L"m";values[count++]=method.v;
+    }
+    if(options.solid){
+        if(!selected->info.solid_options)throw std::invalid_argument("Solid mode is not supported by this handler");
+        propertyNames[count]=L"s";values[count].vt=VT_BOOL;values[count++].boolVal=*options.solid?VARIANT_TRUE:VARIANT_FALSE;
+    }
     if(count){
         ComPtr<ISetProperties> props;
         check(arc->QueryInterface(IID_ISetProperties,reinterpret_cast<void**>(props.GetAddressOf())),"Get compression properties");
@@ -920,8 +1035,10 @@ void create(const fs::path& path,std::span<const fs::path> paths,Progress& progr
     check(arc->UpdateItems(out.stream.Get(),static_cast<UInt32>(files.size()),cb.Get()),"Create archive");
     arc.Reset();
     if(progress.cancel)throw std::runtime_error("Cancelled");
+    if(options.volume_bytes)return publish_volumes(out,dest,*options.volume_bytes,progress);
     progress.begin(Phase::publishing);
     out.commit(conflict);
+    return out.destination;
 }
 void edit(const fs::path& path,std::span<const fs::path> additions,Progress& progress,const EditOptions& options){
     if(additions.empty() && options.remove.empty() && options.rename.empty() && options.folders.empty())return;

@@ -235,6 +235,10 @@ void format_controls(HWND dlg,const CreateDialog& state){
     const auto* format=selected_format(dlg,state);
     if(!format)return;
     EnableWindow(GetDlgItem(dlg,IDC_LEVEL),format->compression_level);
+    EnableWindow(GetDlgItem(dlg,IDC_METHOD),format->method_options);
+    EnableWindow(GetDlgItem(dlg,IDC_SOLID),format->solid_options);
+    if(!format->method_options)SetDlgItemTextW(dlg,IDC_METHOD,L"");
+    SendDlgItemMessageW(dlg,IDC_SOLID,CB_SETCURSEL,0,0);
     EnableWindow(GetDlgItem(dlg,IDC_PASSWORD),format->password);
     EnableWindow(GetDlgItem(dlg,IDC_HEADERS),format->header_encryption);
     EnableWindow(GetDlgItem(dlg,IDC_THREADS),format->thread_options);
@@ -254,6 +258,23 @@ std::optional<uint64_t> optional_number(HWND dlg,int id){
     if(!number || end!=value.size())throw std::invalid_argument("Enter a positive integer or leave blank");
     return number;
 }
+std::optional<uint64_t> volume_size(HWND dlg){
+    auto text=read_edit(dlg,IDC_VOLUME);
+    if(text.empty())return std::nullopt;
+    const auto end=text.find_first_not_of(L"0123456789");
+    if(end==0)throw std::invalid_argument("Enter a positive volume size, e.g. 64MiB");
+    auto number=std::stoull(text.substr(0,end));
+    auto suffix=end==std::wstring::npos?std::wstring{}:text.substr(end);
+    std::ranges::transform(suffix,suffix.begin(),[](wchar_t c){return c>=L'A'&&c<=L'Z'?static_cast<wchar_t>(c-L'A'+L'a'):c;});
+    uint64_t multiplier=1;
+    if(suffix==L"kib")multiplier=1ull<<10;
+    else if(suffix==L"mib")multiplier=1ull<<20;
+    else if(suffix==L"gib")multiplier=1ull<<30;
+    else if(suffix==L"tib")multiplier=1ull<<40;
+    else if(!suffix.empty()&&suffix!=L"b")throw std::invalid_argument("Use bytes, KiB, MiB, GiB or TiB");
+    if(!number || number>UINT64_MAX/multiplier)throw std::out_of_range("Volume size must be positive and fit 64 bits");
+    return number*multiplier;
+}
 INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     auto* state=reinterpret_cast<CreateDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(msg==WM_INITDIALOG){
@@ -271,6 +292,10 @@ INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         for(unsigned i=0;i<=9;++i){
             auto label=std::to_wstring(i);SendDlgItemMessageW(dlg,IDC_LEVEL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
         }
+        for(auto label:{L"Engine default",L"Non-solid",L"Solid"})SendDlgItemMessageW(dlg,IDC_SOLID,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        SendDlgItemMessageW(dlg,IDC_SOLID,CB_SETCURSEL,0,0);
+        SendDlgItemMessageW(dlg,IDC_METHOD,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Default or e.g. LZMA2:d=16m"));
+        SendDlgItemMessageW(dlg,IDC_VOLUME,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
         const auto resources=system_resources();
         auto hint=std::format(L"System: {:.1f} GiB available RAM / {} logical processors",
             static_cast<double>(resources.available_memory)/(1ull<<30),resources.logical_processors);
@@ -292,6 +317,10 @@ INT_PTR CALLBACK create_dialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 auto level=SendDlgItemMessageW(dlg,IDC_LEVEL,CB_GETCURSEL,0,0);
                 opts.level=format->compression_level && level>0?std::optional{static_cast<unsigned>(level-1)}:std::nullopt;
                 auto password=format->password?read_edit(dlg,IDC_PASSWORD):std::wstring{};
+                opts.volume_bytes=volume_size(dlg);
+                opts.method=format->method_options?read_edit(dlg,IDC_METHOD):std::wstring{};
+                auto solid=SendDlgItemMessageW(dlg,IDC_SOLID,CB_GETCURSEL,0,0);
+                opts.solid=format->solid_options && solid>0?std::optional<bool>{solid==2}:std::nullopt;
                 opts.resources={};
                 if(format->thread_options){
                     auto n=optional_number(dlg,IDC_THREADS);
@@ -528,6 +557,7 @@ void create_from(State& s,std::vector<fs::path> files){
         auto dest=save_file(s.hwnd,options->options.format,options->extension);if(dest.empty())return;
         auto conflict=Conflict::fail;
         if(fs::exists(dest)){
+            if(options->options.volume_bytes){MessageBoxW(s.hwnd,L"Choose an unused base name for numbered volumes.",L"Create archive",MB_ICONINFORMATION);return;}
             if(MessageBoxW(s.hwnd,L"Replace the existing archive after creation succeeds?",L"Create archive",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
             conflict=Conflict::replace;
         }
@@ -536,8 +566,8 @@ void create_from(State& s,std::vector<fs::path> files){
                 std::optional<std::wstring>& value;
                 ~Wipe(){if(value && !value->empty())SecureZeroMemory(value->data(),value->size()*sizeof(wchar_t));}
             } wipe{options.password};
-            chaoszip::create(dest,files,s.progress,conflict,options);
-            load_pending(s,dest,ReadOptions{.password=[&options]{return options.password;},.format=options.format});s.transition=State::Transition::normal;
+            auto actual=chaoszip::create(dest,files,s.progress,conflict,options);
+            load_pending(s,actual,ReadOptions{.password=[&options]{return options.password;},.format=options.format});s.transition=State::Transition::normal;
         });
 }
 void add_from(State& s,std::vector<fs::path> files){

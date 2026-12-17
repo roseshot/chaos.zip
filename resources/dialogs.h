@@ -13,3 +13,7 @@
 
 #define IDD_ENTRY_NAME 303
 #define IDC_ENTRY_NAME 318
+
+#define IDC_METHOD 319
+#define IDC_SOLID 320
+#define IDC_VOLUME 321

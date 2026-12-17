@@ -61,6 +61,8 @@ struct FormatInfo {
     bool header_encryption=false;
     bool thread_options=false;
     bool memory_options=false;
+    bool method_options=false;
+    bool solid_options=false;
 };
 [[nodiscard]] std::vector<FormatInfo> formats();
 struct CreateOptions {
@@ -70,6 +72,9 @@ struct CreateOptions {
     std::optional<std::wstring> password{};
     bool encrypt_headers=false;
     ResourceOptions resources{};
+    std::optional<uint64_t> volume_bytes{}; // Generic numbered split, e.g. archive.7z.001.
+    std::wstring method{}; // Upstream method string, including codec parameters.
+    std::optional<bool> solid{};
 };
 struct ArchiveListing {
     std::wstring format;
@@ -80,7 +85,8 @@ struct ArchiveListing {
 enum class Conflict { fail, skip, replace, rename };
 void extract(const fs::path& archive, const fs::path& directory, Progress&, Conflict = Conflict::fail, const ReadOptions& = {});
 void test(const fs::path&, Progress&, const ReadOptions& = {});
-void create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail, const CreateOptions& = {});
+// Returns the actual output path (first part for numbered volumes).
+fs::path create(const fs::path& archive, std::span<const fs::path> files, Progress&, Conflict = Conflict::fail, const CreateOptions& = {});
 // Update copies retained entries via the engine and stages a replacement archive.
 struct RenameEntry {uint32_t index;std::wstring path;};
 struct EditOptions {
