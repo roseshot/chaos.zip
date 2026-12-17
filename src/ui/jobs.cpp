@@ -30,21 +30,28 @@ void controls(State& s) {
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && opened ? MF_ENABLED : MF_GRAYED));
         for (int id : {Add, Remove, Rename, NewFolder})
             EnableMenuItem(s.menu, id,
-                           MF_BYCOMMAND | (!s.busy && opened && s.workspace.active().parents.empty() ? MF_ENABLED : MF_GRAYED));
+                           MF_BYCOMMAND |
+                               (!s.busy && opened && s.workspace.active().parents.empty() ? MF_ENABLED : MF_GRAYED));
         for (int id : {NextTab, PreviousTab})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && s.workspace.count() > 1 ? MF_ENABLED : MF_GRAYED));
-        EnableMenuItem(s.menu, PreviousPage, MF_BYCOMMAND | (!s.busy && s.workspace.active().pageStart > 0 ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(s.menu, PreviousPage,
+                       MF_BYCOMMAND | (!s.busy && s.workspace.active().pageStart > 0 ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, NextPage,
-                       MF_BYCOMMAND | (!s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size() ? MF_ENABLED : MF_GRAYED));
-        const bool writeBack = !s.busy && opened && s.workspace.active().parents.empty() && s.workspace.active().externalCopy &&
-                               s.workspace.active().externalCopy->archive == s.workspace.active().current &&
-                               s.workspace.active().externalCopy->archiveRevision == s.workspace.active().currentRevision;
+                       MF_BYCOMMAND |
+                           (!s.busy && s.workspace.active().pageStart + pageSize < s.workspace.active().rows.size()
+                                ? MF_ENABLED
+                                : MF_GRAYED));
+        const bool writeBack =
+            !s.busy && opened && s.workspace.active().parents.empty() && s.workspace.active().externalCopy &&
+            s.workspace.active().externalCopy->archive == s.workspace.active().current &&
+            s.workspace.active().externalCopy->archiveRevision == s.workspace.active().currentRevision;
         EnableMenuItem(s.menu, WriteBack, MF_BYCOMMAND | (writeBack ? MF_ENABLED : MF_GRAYED));
         EnableMenuItem(s.menu, Cancel, MF_BYCOMMAND | (s.busy ? MF_ENABLED : MF_GRAYED));
         DrawMenuBar(s.hwnd);
     }
 }
-void load_pending(State& s, const fs::path& path, const ReadOptions& options, ViewPolicy policy, const ParentArchive* parent) {
+void load_pending(State& s, const fs::path& path, const ReadOptions& options, ViewPolicy policy,
+                  const ParentArchive* parent) {
     auto stamp = revision(path);
     auto listing = chaoszip::inspect(path, s.task.progress(), options);
     check_revision(path, stamp);
@@ -106,10 +113,13 @@ void update_progress(State& s) {
     auto elapsed = std::chrono::duration<double>(now - s.telemetry.sampled).count();
     if (elapsed >= 0.5) {
         auto smooth = [](double old, double sample) { return old == 0 ? sample : 0.7 * old + 0.3 * sample; };
-        s.telemetry.readRate = smooth(s.telemetry.readRate, static_cast<double>(read - s.telemetry.previousRead) / elapsed);
-        s.telemetry.writeRate = smooth(s.telemetry.writeRate, static_cast<double>(written - s.telemetry.previousWrite) / elapsed);
+        s.telemetry.readRate =
+            smooth(s.telemetry.readRate, static_cast<double>(read - s.telemetry.previousRead) / elapsed);
+        s.telemetry.writeRate =
+            smooth(s.telemetry.writeRate, static_cast<double>(written - s.telemetry.previousWrite) / elapsed);
         if (phase == s.telemetry.previousPhase && unit == s.telemetry.previousUnit && done >= s.telemetry.previousDone)
-            s.telemetry.workRate = smooth(s.telemetry.workRate, static_cast<double>(done - s.telemetry.previousDone) / elapsed);
+            s.telemetry.workRate =
+                smooth(s.telemetry.workRate, static_cast<double>(done - s.telemetry.previousDone) / elapsed);
         else
             s.telemetry.workRate = 0;
         s.telemetry.previousRead = read;
@@ -145,7 +155,8 @@ void update_progress(State& s) {
         status += std::format(L"  {:.1f}%", 100 * fraction);
         if (unit == ProgressUnit::items)
             status += std::format(L"  {}/{} items", done, total);
-        if (s.telemetry.workRate > 0 && done < total && phase == s.telemetry.previousPhase && unit == s.telemetry.previousUnit)
+        if (s.telemetry.workRate > 0 && done < total && phase == s.telemetry.previousPhase &&
+            unit == s.telemetry.previousUnit)
             status += eta_text(static_cast<double>(total - done) / s.telemetry.workRate);
     } else if (unit == ProgressUnit::items)
         status += std::format(L"  {} items", done);
@@ -182,7 +193,9 @@ void poll_job(State& state) {
                 if (s->result.transition == PendingResult::Transition::nested) {
                     s->workspace.active().parents.reserve(s->workspace.active().parents.size() + 1);
                     s->workspace.active().nestedTemps.reserve(s->workspace.active().nestedTemps.size() + 1);
-                    s->workspace.active().parents.push_back({s->workspace.active().current, s->workspace.active().currentFormat, s->workspace.active().directory, s->workspace.active().query});
+                    s->workspace.active().parents.push_back(
+                        {s->workspace.active().current, s->workspace.active().currentFormat,
+                         s->workspace.active().directory, s->workspace.active().query});
                     s->workspace.active().nestedTemps.push_back(std::move(s->result.pendingTemp));
                 } else if (s->result.transition == PendingResult::Transition::parent) {
                     s->workspace.active().parents.pop_back();

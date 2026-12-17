@@ -86,8 +86,9 @@ void command(State& s, int id) {
     }
     if (id == NextTab || id == PreviousTab) {
         if (s.workspace.count() > 1) {
-            const auto target =
-                id == NextTab ? (s.workspace.active_index() + 1) % s.workspace.count() : (s.workspace.active_index() + s.workspace.count() - 1) % s.workspace.count();
+            const auto target = id == NextTab
+                                    ? (s.workspace.active_index() + 1) % s.workspace.count()
+                                    : (s.workspace.active_index() + s.workspace.count() - 1) % s.workspace.count();
             switch_tab(s, target);
         }
         return;
@@ -111,11 +112,13 @@ void command(State& s, int id) {
     if (!s.workspace.active().parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder))
         return;
     if (id == WriteBack) {
-        if (!s.workspace.active().externalCopy || !s.workspace.active().parents.empty() || s.workspace.active().current != s.workspace.active().externalCopy->archive ||
+        if (!s.workspace.active().externalCopy || !s.workspace.active().parents.empty() ||
+            s.workspace.active().current != s.workspace.active().externalCopy->archive ||
             s.workspace.active().currentRevision != s.workspace.active().externalCopy->archiveRevision)
             throw std::runtime_error("The original archive has changed or is not open. The external copy is retained.");
         auto copy = *s.workspace.active().externalCopy;
-        if (copy.index >= s.workspace.active().entries.size() || s.workspace.active().entries[copy.index].path != copy.entryPath)
+        if (copy.index >= s.workspace.active().entries.size() ||
+            s.workspace.active().entries[copy.index].path != copy.entryPath)
             throw std::runtime_error("The original entry is no longer available");
         auto question = std::format(
             L"Replace {} with the contents of {}?\nSave the file in the external application before continuing.",
@@ -242,9 +245,10 @@ void command(State& s, int id) {
     }
     if (id == Properties && !s.workspace.active().current.empty()) {
         auto rows = selected_rows(s);
-        auto text =
-            std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}", s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
-                        display::size_detail(s.workspace.active().currentRevision.size, s.config.size_units), s.workspace.active().entries.size());
+        auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}",
+                                s.workspace.active().current.wstring(), s.workspace.active().currentFormat,
+                                display::size_detail(s.workspace.active().currentRevision.size, s.config.size_units),
+                                s.workspace.active().entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += L"\n\nEntry: " + row.path;

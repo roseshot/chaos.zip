@@ -382,7 +382,8 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (h->idFrom == Entries && h->code == LVN_GETDISPINFOW) {
             auto* d = reinterpret_cast<NMLVDISPINFOW*>(lp);
             auto i = d->item.iItem;
-            if (i >= 0 && s->workspace.active().pageStart + static_cast<size_t>(i) < s->workspace.active().rows.size()) {
+            if (i >= 0 &&
+                s->workspace.active().pageStart + static_cast<size_t>(i) < s->workspace.active().rows.size()) {
                 auto index = s->workspace.active().pageStart + static_cast<size_t>(i);
                 try {
                     if ((d->item.mask & LVIF_TEXT) && d->item.pszText && d->item.cchTextMax > 0) {

@@ -15,12 +15,23 @@ public:
     Task(const Task&) = delete;
     Task& operator=(const Task&) = delete;
     void start(Work);
-    [[nodiscard]] bool running() const noexcept { return worker_.joinable(); }
-    [[nodiscard]] bool ready() const noexcept { return done_.load(std::memory_order_acquire); }
-    [[nodiscard]] Progress& progress() noexcept { return progress_; }
-    [[nodiscard]] const Progress& progress() const noexcept { return progress_; }
-    void cancel() noexcept { progress_.cancel = true; }
+    [[nodiscard]] bool running() const noexcept {
+        return worker_.joinable();
+    }
+    [[nodiscard]] bool ready() const noexcept {
+        return done_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] Progress& progress() noexcept {
+        return progress_;
+    }
+    [[nodiscard]] const Progress& progress() const noexcept {
+        return progress_;
+    }
+    void cancel() noexcept {
+        progress_.cancel = true;
+    }
     [[nodiscard]] std::exception_ptr join();
+
 private:
     Progress progress_;
     std::exception_ptr error_;

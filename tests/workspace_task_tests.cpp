@@ -23,9 +23,8 @@ void workspace_and_tasks() {
     require(tabs.select(0));
     require(!tabs.select(0) && !tabs.select(99));
     require(tabs.active().current == L"first.7z" && tabs.active().query == L"query" &&
-            tabs.active().directory == L"folder" && tabs.active().pageStart == 10 &&
-            tabs.active().sortColumn == 3 && tabs.active().descending &&
-            tabs.active().entries.front().size == 123);
+            tabs.active().directory == L"folder" && tabs.active().pageStart == 10 && tabs.active().sortColumn == 3 &&
+            tabs.active().descending && tabs.active().entries.front().size == 123);
     tabs.append();
     require(tabs.count() == 3 && tabs.view(1).current == L"second.zip");
     tabs.close_active();
@@ -42,7 +41,10 @@ void workspace_and_tasks() {
 
     model::Task task;
     int result = 0;
-    task.start([&] { result = 42; task.progress().completed = 42; });
+    task.start([&] {
+        result = 42;
+        task.progress().completed = 42;
+    });
     require(task.running());
     require(!task.join() && result == 42 && task.progress().completed == 42 && !task.running() && !task.ready());
     task.start([&] {
@@ -51,13 +53,21 @@ void workspace_and_tasks() {
         throw std::runtime_error("cancelled");
     });
     bool duplicateRejected = false;
-    try { task.start([] {}); } catch (const std::logic_error&) { duplicateRejected = true; }
+    try {
+        task.start([] {});
+    } catch (const std::logic_error&) {
+        duplicateRejected = true;
+    }
     require(duplicateRejected);
     task.cancel();
     auto error = task.join();
     require(error != nullptr && task.progress().cancel);
     bool caught = false;
-    try { std::rethrow_exception(error); } catch (const std::runtime_error&) { caught = true; }
+    try {
+        std::rethrow_exception(error);
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
     require(caught);
     task.start([&] { require(!task.progress().cancel && task.progress().completed == 0); });
     require(!task.join());

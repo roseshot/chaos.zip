@@ -299,9 +299,11 @@ bool dispatch_shortcut(State& s, const MSG& message) {
         id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && id != SingleInstance &&
         s.workspace.active().current.empty())
         return false;
-    if (!s.workspace.active().parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
+    if (!s.workspace.active().parents.empty() &&
+        (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
-    if (id == WriteBack && (!s.workspace.active().externalCopy || s.workspace.active().externalCopy->archive != s.workspace.active().current ||
+    if (id == WriteBack && (!s.workspace.active().externalCopy ||
+                            s.workspace.active().externalCopy->archive != s.workspace.active().current ||
                             s.workspace.active().externalCopy->archiveRevision != s.workspace.active().currentRevision))
         return false;
     // Consume repeats so one held key cannot reopen modal dialogs or repeat deletion.

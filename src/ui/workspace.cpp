@@ -15,8 +15,9 @@ void show_page(State& s) {
         ListView_EnsureVisible(s.list, 0, FALSE);
     EnableWindow(s.previous, !s.busy && s.workspace.active().pageStart > 0);
     EnableWindow(s.next, !s.busy && s.workspace.active().pageStart + count < s.workspace.active().rows.size());
-    auto text = std::format(L"{}–{} / {} shown  •  {} archive items", count ? s.workspace.active().pageStart + 1 : 0, s.workspace.active().pageStart + count,
-                            s.workspace.active().rows.size(), s.workspace.active().entries.size());
+    auto text = std::format(L"{}–{} / {} shown  •  {} archive items", count ? s.workspace.active().pageStart + 1 : 0,
+                            s.workspace.active().pageStart + count, s.workspace.active().rows.size(),
+                            s.workspace.active().entries.size());
     SetWindowTextW(s.status, text.c_str());
     InvalidateRect(s.list, nullptr, TRUE);
 }
@@ -30,7 +31,8 @@ void publish_view(State& s) {
     SetWindowTextW(s.search, s.workspace.active().query.c_str());
     s.resetting = false;
     s.workspace.active().pageStart = 0;
-    auto address = s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
+    auto address =
+        s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
     SetWindowTextW(s.address, address.c_str());
     EnableWindow(s.up, !s.busy && (!s.workspace.active().directory.empty() || !s.workspace.active().parents.empty()));
     show_page(s);
@@ -40,10 +42,10 @@ void rebuild(State& s, std::wstring directory, std::wstring query, int column, b
         return;
     start(s, L"Building view", [&s, directory = std::move(directory), query = std::move(query), column, descending] {
         auto rows = browse(s.workspace.active().entries, BrowserOptions{.directory = directory,
-                                                     .query = query,
-                                                     .sort_column = column,
-                                                     .descending = descending,
-                                                     .progress = &s.task.progress()});
+                                                                        .query = query,
+                                                                        .sort_column = column,
+                                                                        .descending = descending,
+                                                                        .progress = &s.task.progress()});
         if (s.task.progress().cancel)
             throw std::runtime_error("Cancelled");
         s.result.pendingRows = std::move(rows);
@@ -111,7 +113,8 @@ void restore_tab_view(State& s) {
     s.resetting = true;
     SetWindowTextW(s.search, s.workspace.active().query.c_str());
     s.resetting = false;
-    auto address = s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
+    auto address =
+        s.workspace.active().directory.empty() ? std::wstring(L"\\") : L"\\" + s.workspace.active().directory;
     SetWindowTextW(s.address, address.c_str());
     show_page(s);
     if (s.workspace.active().current.empty())
@@ -153,7 +156,8 @@ void close_tab(State& s) {
 void reveal_archive(State& s) {
     if (s.workspace.active().current.empty())
         return;
-    const auto& path = s.workspace.active().parents.empty() ? s.workspace.active().current : s.workspace.active().parents.front().path;
+    const auto& path =
+        s.workspace.active().parents.empty() ? s.workspace.active().current : s.workspace.active().parents.front().path;
     PIDLIST_ABSOLUTE item = nullptr;
     auto hr = SHParseDisplayName(fs::absolute(path).c_str(), nullptr, &item, 0, nullptr);
     if (FAILED(hr) || !item)

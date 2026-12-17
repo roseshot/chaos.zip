@@ -8,7 +8,8 @@ std::wstring cell_text(const State& s, size_t index, int column) {
         return {};
     const auto& row = s.workspace.active().rows[index];
     const Entry* e = row.index && *row.index < s.workspace.active().entries.size()
-                         ? &s.workspace.active().entries[*row.index] : nullptr;
+                         ? &s.workspace.active().entries[*row.index]
+                         : nullptr;
     switch (column) {
     case 0:
         return row.name;
@@ -28,7 +29,8 @@ bool size_cell(const State& s, const NMITEMACTIVATE& click) {
     if (click.iItem < 0 || (click.iSubItem != 1 && click.iSubItem != 3))
         return false;
     const auto index = s.workspace.active().pageStart + static_cast<size_t>(click.iItem);
-    return index < s.workspace.active().rows.size() && !s.workspace.active().rows[index].directory && s.workspace.active().rows[index].index.has_value();
+    return index < s.workspace.active().rows.size() && !s.workspace.active().rows[index].directory &&
+           s.workspace.active().rows[index].index.has_value();
 }
 void update_size_headers(State& s) {
     const bool decimal = s.config.size_units == display::UnitSystem::si;

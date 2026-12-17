@@ -77,7 +77,8 @@ void open_entry(State& s, const BrowserRow& row, bool nested) {
                   s.result.transition = PendingResult::Transition::nested;
               } else {
                   if (s.workspace.active().parents.empty())
-                      s.result.pendingExternalCopy = ExternalCopy{source, file, stamp, index, s.workspace.active().entries[index].path, format};
+                      s.result.pendingExternalCopy =
+                          ExternalCopy{source, file, stamp, index, s.workspace.active().entries[index].path, format};
                   s.result.pendingExternal = std::move(file);
               }
               s.result.pendingTemp = std::move(temp);
@@ -88,7 +89,8 @@ void open_parent(State& s) {
         return;
     auto parent = s.workspace.active().parents.back();
     start(s, L"Returning to parent archive", [&s, parent = std::move(parent)] {
-        load_pending(s, parent.path, ReadOptions{.password = prompt_for(s.hwnd), .format = parent.format}, ViewPolicy::reset, &parent);
+        load_pending(s, parent.path, ReadOptions{.password = prompt_for(s.hwnd), .format = parent.format},
+                     ViewPolicy::reset, &parent);
         s.result.transition = PendingResult::Transition::parent;
     });
 }
