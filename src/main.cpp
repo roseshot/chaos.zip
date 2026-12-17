@@ -77,10 +77,10 @@ enum {
     RevealArchive
 };
 constexpr std::array<int, hk::count> shortcutCommands{
-    Open,      Create,     CloseArchive, Add,      Remove,     Extract,        ExtractSelected, ExtractAll, Test,
-    Cancel,    Rename,     NewFolder,    Refresh,  Up,         ActivateEntry,  SelectAll,       CopyPaths,  Properties,
-    OpenEntry, OpenNested, PreviousPage, NextPage, Appearance, HotkeySettings, ExitApp, WriteBack,
-    NewTab, CloseTab, NextTab, PreviousTab, RevealArchive};
+    Open,      Create,     CloseArchive, Add,        Remove,       Extract,     ExtractSelected, ExtractAll,
+    Test,      Cancel,     Rename,       NewFolder,  Refresh,      Up,          ActivateEntry,   SelectAll,
+    CopyPaths, Properties, OpenEntry,    OpenNested, PreviousPage, NextPage,    Appearance,      HotkeySettings,
+    ExitApp,   WriteBack,  NewTab,       CloseTab,   NextTab,      PreviousTab, RevealArchive};
 constexpr size_t action_index(hk::Action action) {
     return static_cast<size_t>(action);
 }
@@ -1069,8 +1069,8 @@ void controls(State& s) {
     if (s.menu) {
         for (int id : {Open, Create, Appearance, HotkeySettings, NewTab, CloseTab})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy ? MF_ENABLED : MF_GRAYED));
-        for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll, CopyPaths,
-                       Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})
+        for (int id : {Extract, Test, Refresh, CloseArchive, RevealArchive, ExtractSelected, ExtractAll, SelectAll,
+                       CopyPaths, Properties, EnterFolder, Up, OpenEntry, OpenNested, ActivateEntry})
             EnableMenuItem(s.menu, id, MF_BYCOMMAND | (!s.busy && opened ? MF_ENABLED : MF_GRAYED));
         for (int id : {Add, Remove, Rename, NewFolder})
             EnableMenuItem(s.menu, id,
@@ -1760,8 +1760,8 @@ bool dispatch_shortcut(State& s, const MSG& message) {
         if (id != NextTab && id != PreviousTab && hk::native_edit_key(chord))
             return false;
     }
-    if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel && id != NewTab && id != CloseTab &&
-        id != NextTab && id != PreviousTab && s.current.empty())
+    if (id != Open && id != Create && id != Appearance && id != HotkeySettings && id != ExitApp && id != Cancel &&
+        id != NewTab && id != CloseTab && id != NextTab && id != PreviousTab && s.current.empty())
         return false;
     if (!s.parents.empty() && (id == Add || id == Remove || id == Rename || id == NewFolder || id == WriteBack))
         return false;
@@ -1784,17 +1784,26 @@ void command(State& s, int id) {
     }
     if (s.busy)
         return;
-    if (id == NewTab) { new_tab(s); return; }
-    if (id == CloseTab) { close_tab(s); return; }
+    if (id == NewTab) {
+        new_tab(s);
+        return;
+    }
+    if (id == CloseTab) {
+        close_tab(s);
+        return;
+    }
     if (id == NextTab || id == PreviousTab) {
         if (s.tabs.size() > 1) {
-            const auto target = id == NextTab ? (s.activeTab + 1) % s.tabs.size()
-                                             : (s.activeTab + s.tabs.size() - 1) % s.tabs.size();
+            const auto target =
+                id == NextTab ? (s.activeTab + 1) % s.tabs.size() : (s.activeTab + s.tabs.size() - 1) % s.tabs.size();
             switch_tab(s, target);
         }
         return;
     }
-    if (id == RevealArchive) { reveal_archive(s); return; }
+    if (id == RevealArchive) {
+        reveal_archive(s);
+        return;
+    }
     if (id == HotkeySettings) {
         ShortcutDialog data{s, s.config.hotkeys};
         DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SHORTCUTS), s.hwnd, shortcuts_dialog,
@@ -2332,8 +2341,9 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 CreateWindowW(L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(Open + i)), nullptr, nullptr);
         }
-        s->tabBar = CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE | TCS_OWNERDRAWFIXED,
-                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
+        s->tabBar =
+            CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_SINGLELINE | TCS_OWNERDRAWFIXED,
+                          0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(TabStrip), nullptr, nullptr);
         if (!s->tabBar)
             return -1;
         s->up = CreateWindowW(L"BUTTON", L"Up", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd,
@@ -2434,13 +2444,16 @@ LRESULT CALLBACK wnd(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (d->CtlType == ODT_TAB && d->hwndItem == s->tabBar && d->itemID < s->tabs.size()) {
             const bool selected = d->itemID == s->activeTab;
             auto fill = selected ? (s->highContrast ? GetSysColor(COLOR_HIGHLIGHT)
-                                                    : s->dark ? RGB(53, 71, 95) : RGB(219, 233, 251)) : s->panel();
+                                    : s->dark       ? RGB(53, 71, 95)
+                                                    : RGB(219, 233, 251))
+                                 : s->panel();
             auto fg = selected && s->highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : s->fg();
             const auto text = tab_title(selected ? static_cast<const ArchiveView&>(*s) : s->tabs[d->itemID]);
             auto brush = CreateSolidBrush(fill);
             FillRect(d->hDC, &d->rcItem, brush);
             DeleteObject(brush);
-            auto previous = SelectObject(d->hDC, s->uiFont ? reinterpret_cast<HGDIOBJ>(s->uiFont) : GetStockObject(DEFAULT_GUI_FONT));
+            auto previous = SelectObject(d->hDC, s->uiFont ? reinterpret_cast<HGDIOBJ>(s->uiFont)
+                                                           : GetStockObject(DEFAULT_GUI_FONT));
             SetBkMode(d->hDC, TRANSPARENT);
             SetTextColor(d->hDC, fg);
             RECT rect = d->rcItem;
@@ -2722,7 +2735,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     } catch (...) {
         return 1;
     }
-    INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
+    INITCOMMONCONTROLSEX cc{sizeof(cc),
+                            ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
     InitCommonControlsEx(&cc);
     State s;
     try {

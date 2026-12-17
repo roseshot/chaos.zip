@@ -117,9 +117,10 @@ void large_files() {
 int main(int argc, char** argv) {
     try {
         const auto mitigation = chaoszip::security::harden_process();
-        std::println("Process mitigations: heap={}, DLL search={}, bottom-up ASLR={}, high entropy={}, System32={}, CFG={}",
-                     mitigation.heap_termination, mitigation.restricted_dll_search, mitigation.bottom_up_aslr,
-                     mitigation.high_entropy_aslr, mitigation.prefer_system32, mitigation.control_flow_guard);
+        std::println(
+            "Process mitigations: heap={}, DLL search={}, bottom-up ASLR={}, high entropy={}, System32={}, CFG={}",
+            mitigation.heap_termination, mitigation.restricted_dll_search, mitigation.bottom_up_aslr,
+            mitigation.high_entropy_aslr, mitigation.prefer_system32, mitigation.control_flow_guard);
         namespace hk = chaoszip::hotkeys;
         auto keys = hk::defaults();
         require(hk::valid(keys));
