@@ -50,9 +50,8 @@ std::string to_utf8(std::wstring_view text) {
 }
 std::string serialize(const Settings& settings) {
     return std::string("[general]\nsingle_instance=") + (settings.single_instance ? "1\n" : "0\n") +
-           "size_base=" + (settings.size_units == display::UnitSystem::si ? "1000\n" : "1024\n") +
-           "\n[appearance]\n" + to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" +
-           hotkeys::serialize(settings.hotkeys);
+           "size_base=" + (settings.size_units == display::UnitSystem::si ? "1000\n" : "1024\n") + "\n[appearance]\n" +
+           to_utf8(appearance::serialize(settings.appearance)) + "\n[hotkeys]\n" + hotkeys::serialize(settings.hotkeys);
 }
 Settings parse(std::string_view text) {
     if (text.starts_with("\xef\xbb\xbf"))

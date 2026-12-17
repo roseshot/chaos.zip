@@ -560,8 +560,8 @@ void update_size_headers(State& s) {
     ListView_SetColumn(s.list, 3, &column);
 }
 void toggle_size_units(State& s) {
-    s.config.size_units = s.config.size_units == display::UnitSystem::iec
-                              ? display::UnitSystem::si : display::UnitSystem::iec;
+    s.config.size_units =
+        s.config.size_units == display::UnitSystem::iec ? display::UnitSystem::si : display::UnitSystem::iec;
     update_size_headers(s);
     InvalidateRect(s.list, nullptr, TRUE);
     try {
@@ -893,7 +893,8 @@ INT_PTR CALLBACK create_dialog(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SendDlgItemMessageW(dlg, IDC_VOLUME, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Blank or e.g. 64MiB"));
         const auto resources = system_resources();
         auto hint = std::format(L"System: {} available RAM / {} logical processors",
-                                display::size_text(resources.available_memory, state->size_units), resources.logical_processors);
+                                display::size_text(resources.available_memory, state->size_units),
+                                resources.logical_processors);
         SetDlgItemTextW(dlg, IDC_RESOURCES, hint.c_str());
         format_controls(dlg, *state);
         return TRUE;
@@ -2012,15 +2013,17 @@ void command(State& s, int id) {
     }
     if (id == Properties && !s.current.empty()) {
         auto rows = selected_rows(s);
-        auto text = std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}", s.current.wstring(),
-                                s.currentFormat, display::size_detail(s.currentRevision.size, s.config.size_units), s.entries.size());
+        auto text =
+            std::format(L"Archive: {}\nFormat: {}\nArchive size: {}\nEntries: {}", s.current.wstring(), s.currentFormat,
+                        display::size_detail(s.currentRevision.size, s.config.size_units), s.entries.size());
         if (rows.size() == 1) {
             const auto& row = rows.front();
             text += L"\n\nEntry: " + row.path;
             if (row.index) {
                 const auto& entry = s.entries[*row.index];
-                text += std::format(L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.config.size_units),
-                                    display::size_detail(entry.packed, s.config.size_units), entry.encrypted ? L"Yes" : L"No");
+                text += std::format(
+                    L"\nSize: {}\nPacked: {}\nEncrypted: {}", display::size_detail(entry.size, s.config.size_units),
+                    display::size_detail(entry.packed, s.config.size_units), entry.encrypted ? L"Yes" : L"No");
                 if (entry.modified_time)
                     text += L"\nModified (local): " + display_time(*entry.modified_time);
             } else
@@ -2355,8 +2358,10 @@ void update_progress(State& s) {
     SetWindowTextW(s.status, status.c_str());
     auto free = s.progress.free_space.load();
     auto resources = system_resources();
-    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.config.size_units), display::rate_text(s.readRate, s.config.size_units),
-                            display::size_text(written, s.config.size_units), display::rate_text(s.writeRate, s.config.size_units));
+    auto info = std::format(L"Read {} ({})  •  Write {} ({})", display::size_text(read, s.config.size_units),
+                            display::rate_text(s.readRate, s.config.size_units),
+                            display::size_text(written, s.config.size_units),
+                            display::rate_text(s.writeRate, s.config.size_units));
     if (free != Progress::unknown_space)
         info += L"  •  Free " + display::size_text(free, s.config.size_units);
     if (resources.total_memory)
