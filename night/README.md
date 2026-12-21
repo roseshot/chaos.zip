@@ -1,9 +1,9 @@
 # Latest nightly
 
 - [Download chaos.zip nightly](chaos.zip-nightly.zip) (x64 and ARM64)
-- Source: cc306ccbaffbc5e1ddc21c10c2af79a3a483b4ac3100871c860859fbe3012736
-- Built UTC: 2026-12-20T10:49:32Z
-- SHA-256: b161319d56d475b82c6970f083b8f8664934875278fe569109198401fd0d055d
+- Source: 7de2563730752016eb3b28d1f0ad9dc81597f94ab1acac663bbd046e1ed6ccfb
+- Built UTC: 2026-12-21T12:57:49Z
+- SHA-256: 7fb53f3a8bccb9c5f04327b16e67410f6a33c9bfc941fe6b70e375bf5b4ea86f
 
 This directory contains only the latest successfully published nightly.
 Extract the package and run the executable in the appropriate architecture directory.
